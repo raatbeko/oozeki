@@ -3,9 +3,8 @@ import { Link } from '../router'
 import { site } from '../content/site'
 import { InstagramIcon, TelegramIcon, WhatsAppIcon } from './Logos'
 import { Tunduk } from './Tunduk'
-import { useTheme } from '../theme'
 import { useLang, useTr } from '../i18n'
-import { MusicButton } from './Music'
+import { MoreMenu, UserMenu, useMoreNav } from './Menus'
 
 export function useNav() {
   const tr = useTr()
@@ -45,42 +44,14 @@ const pill = (active: boolean) =>
     active ? 'bg-surface text-ink shadow-sm ring-1 ring-line' : 'text-ink-muted hover:text-ink'
   }`
 
-function ThemeButton() {
-  const [theme, setTheme] = useTheme()
-  const tr = useTr()
-  const dark = theme === 'dark'
-  return (
-    <button
-      type="button"
-      aria-label={dark ? tr('Жарык тема', 'Светлая тема') : tr('Караңгы тема', 'Тёмная тема')}
-      aria-pressed={dark}
-      onClick={() => setTheme(dark ? 'light' : 'dark')}
-      className="grid size-10 place-items-center rounded-full border border-line bg-bg-soft text-ink-muted transition-colors hover:text-ink"
-    >
-      {dark ? (
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <circle cx="12" cy="12" r="4.2" stroke="currentColor" strokeWidth="2" />
-          <path
-            d="M12 2.5v2.4M12 19.1v2.4M4.4 4.4l1.7 1.7M17.9 17.9l1.7 1.7M2.5 12h2.4M19.1 12h2.4M4.4 19.6l1.7-1.7M17.9 6.1l1.7-1.7"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-          />
-        </svg>
-      ) : (
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M20 14.2A8 8 0 1 1 9.8 4a6.4 6.4 0 0 0 10.2 10.2Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
-        </svg>
-      )}
-    </button>
-  )
-}
-
 export function Header({ path }: { path: string }) {
   const tr = useTr()
-  const nav = useNav()
-  const konsult = { href: '/konsultaciya', label: tr('Консультация', 'Консультация') }
   const isActive = (href: string) => path === href || path.startsWith(href + '/')
+  const main = [
+    { href: '/guides', label: tr('Гайддар', 'Гайды') },
+    { href: '/prompts', label: tr('Промпттор', 'Промпты') },
+  ]
+  const moreActive = useMoreNav().some((n) => isActive(n.href))
   return (
     <header className="sticky top-0 z-40 border-b border-line/70 bg-bg/85 backdrop-blur-md">
       <div className="mx-auto flex h-16 max-w-6xl items-center gap-3 px-4 sm:px-6">
@@ -88,47 +59,26 @@ export function Header({ path }: { path: string }) {
           <Tunduk size={30} className="text-accent" />
           <span className="hidden font-serif text-[22px] font-bold tracking-tight sm:inline">{tr('ИИ кыргызча', 'ИИ по-кыргызски')}</span>
         </Link>
-        <nav aria-label={tr('Негизги меню', 'Главное меню')} className="ml-auto hidden items-center gap-1 rounded-full bg-bg-soft p-1 lg:flex">
-          {nav.map((n) => (
+        <nav aria-label={tr('Негизги меню', 'Главное меню')} className="ml-auto hidden items-center gap-1 rounded-full bg-bg-soft p-1 md:flex">
+          {main.map((n) => (
             <Link key={n.href} href={n.href} aria-current={isActive(n.href) ? 'page' : undefined} className={pill(isActive(n.href))}>
               {n.label}
             </Link>
           ))}
-        </nav>
-        <div className="ml-auto flex items-center gap-1.5 sm:gap-2 lg:ml-2">
           <Link
-            href="/konsultaciya"
-            aria-current={isActive('/konsultaciya') ? 'page' : undefined}
-            className="inline-flex min-h-10 shrink-0 items-center rounded-full bg-accent px-3 text-[13px] font-semibold text-white transition hover:brightness-110 sm:px-4 sm:text-[14px]"
+            href="/kurstar"
+            aria-current={isActive('/kurstar') || isActive('/kabinet') ? 'page' : undefined}
+            className="inline-flex min-h-10 shrink-0 items-center rounded-full bg-accent px-4 text-[14px] font-semibold text-white transition hover:brightness-110"
           >
-            {konsult.label}
+            {tr('Курстар', 'Курсы')}
           </Link>
+          <MoreMenu active={moreActive} className={`${pill(moreActive)} cursor-pointer`} />
+        </nav>
+        <div className="ml-auto flex items-center gap-2 md:ml-2">
           <LangSwitch />
-          <a
-            href={site.instagram}
-            target="_blank"
-            rel="noopener"
-            aria-label="Instagram"
-            className="hidden size-10 place-items-center rounded-full border border-line bg-bg-soft text-ink-muted transition-colors hover:text-accent sm:grid"
-          >
-            <InstagramIcon size={17} />
-          </a>
-          <MusicButton />
-          <ThemeButton />
+          <UserMenu />
         </div>
       </div>
-      <nav aria-label={tr('Негизги меню', 'Главное меню')} className="no-scrollbar flex gap-0.5 overflow-x-auto px-2 pb-2 lg:hidden">
-        {nav.map((n) => (
-          <Link
-            key={n.href}
-            href={n.href}
-            aria-current={isActive(n.href) ? 'page' : undefined}
-            className={`${pill(isActive(n.href))} px-2! text-[13.5px]!`}
-          >
-            {n.label}
-          </Link>
-        ))}
-      </nav>
     </header>
   )
 }

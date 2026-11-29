@@ -1,0 +1,140 @@
+import { supabase } from './supabase'
+
+export interface Course {
+  id: string
+  title_ky: string
+  title_ru: string
+  description_ky: string
+  description_ru: string
+  cover_url: string | null
+  published: boolean
+  highlights_ky: string[]
+  highlights_ru: string[]
+}
+export interface Tariff {
+  id: string
+  course_id: string
+  level: number
+  title_ky: string
+  title_ru: string
+  price_som: number
+  old_price_som: number | null
+  features_ky: string[]
+  features_ru: string[]
+}
+export interface Lesson {
+  id: string
+  module_id: string
+  title_ky: string
+  title_ru: string
+  duration_min: number | null
+  sort: number
+  is_free_preview: boolean
+}
+export interface Module {
+  id: string
+  course_id: string
+  title_ky: string
+  title_ru: string
+  sort: number
+  required_level: number
+  lessons: Lesson[]
+}
+export interface Enrollment {
+  course_id: string
+  level: number
+}
+export interface Payment {
+  id: string
+  course_id: string
+  tariff_id: string
+  amount_expected: number
+  status: 'pending' | 'approved' | 'rejected'
+  reject_reason: string | null
+  created_at: string
+}
+
+export async function listCourses(): Promise<Course[]> {
+  if (!supabase) return []
+  const { data } = await supabase.from('courses').select('*').order('sort')
+  return (data as Course[] | null) ?? []
+}
+
+/** Ар бир курс жана анын эң арзан тарифи (карточка үчүн). */
+export async function listCoursesWithPrice(): Promise<{ course: Course; tariff: Tariff | null }[]> {
+  if (!supabase) return []
+  const [c, t] = await Promise.all([
+    supabase.from('courses').select('*').order('sort'),
+    supabase.from('tariffs').select('*').order('level'),
+  ])
+  const tariffs = (t.data as Tariff[] | null) ?? []
+  return ((c.data as Course[] | null) ?? []).map((course) => ({
+    course,
+    tariff: tariffs.find((x) => x.course_id === course.id) ?? null,
+  }))
+}
+
+export interface CourseFull {
+  course: Course
+  tariffs: Tariff[]
+  modules: Module[]
+}
+
+export async function getCourse(id: string): Promise<CourseFull | null> {
+  if (!supabase) return null
+  const [c, t, m] = await Promise.all([
+    supabase.from('courses').select('*').eq('id', id).maybeSingle(),
+    supabase.from('tariffs').select('*').eq('course_id', id).order('level'),
+    supabase.from('modules').select('*, lessons(*)').eq('course_id', id).order('sort'),
+  ])
+  if (!c.data) return null
+  const modules = ((m.data as Module[] | null) ?? []).map((mod) => ({
+    ...mod,
+    lessons: [...(mod.lessons ?? [])].sort((a, b) => a.sort - b.sort),
+  }))
+  return { course: c.data as Course, tariffs: (t.data as Tariff[] | null) ?? [], modules }
+}
+
+export async function myEnrollment(courseId: string): Promise<Enrollment | null> {
+  if (!supabase) return null
+  const { data } = await supabase.from('enrollments').select('course_id,level').eq('course_id', courseId).maybeSingle()
+  return (data as Enrollment | null) ?? null
+}
+
+export async function myEnrollments(): Promise<Enrollment[]> {
+  if (!supabase) return []
+  const { data } = await supabase.from('enrollments').select('course_id,level')
+  return (data as Enrollment[] | null) ?? []
+}
+
+export async function myPayments(courseId?: string): Promise<Payment[]> {
+  if (!supabase) return []
+  let q = supabase.from('payments').select('id,course_id,tariff_id,amount_expected,status,reject_reason,created_at').order('created_at', { ascending: false })
+  if (courseId) q = q.eq('course_id', courseId)
+  const { data } = await q
+  return (data as Payment[] | null) ?? []
+}
+
+export interface LessonContent {
+  body_ky: string
+  body_ru: string
+  video_id: string | null
+  video_provider: 'bunny' | 'youtube'
+  files: { name: string; url: string }[]
+}
+
+export async function getLessonContent(lessonId: string): Promise<LessonContent | null> {
+  if (!supabase) return null
+  const { data } = await supabase.from('lesson_content').select('*').eq('lesson_id', lessonId).maybeSingle()
+  return (data as LessonContent | null) ?? null
+}
+
+export const canOpen = (mod: Module, lesson: Lesson, level: number) => lesson.is_free_preview || level >= mod.required_level
+
+/** Тариф үчүн төлөнчү сумма: жогорку тарифке өтсө — айырмасы гана. */
+export function priceFor(tariffs: Tariff[], target: Tariff, currentLevel: number): number {
+  const current = tariffs.find((t) => t.level === currentLevel)
+  return Math.max(0, target.price_som - (current?.price_som ?? 0))
+}
+
+export const som = (n: number) => `${n.toLocaleString('ru-RU').replace(/,/g, ' ')} сом`

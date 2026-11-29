@@ -189,7 +189,7 @@ export function ChatWidget() {
           type="button"
           onClick={() => setOpen(true)}
           aria-label={tr('Жардамчыга суроо берүү', 'Задать вопрос помощнику')}
-          className="fixed right-4 bottom-4 z-[45] inline-flex min-h-13 items-center gap-2.5 rounded-full bg-accent py-3 pr-5 pl-4 font-semibold text-white shadow-[0_12px_30px_-10px_rgba(194,69,47,.75)] transition hover:brightness-110 sm:right-6 sm:bottom-6"
+          className="fixed right-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-[45] inline-flex min-h-13 items-center gap-2.5 rounded-full bg-accent py-3 pr-5 pl-4 font-semibold text-white shadow-[0_12px_30px_-10px_rgba(194,69,47,.75)] transition hover:brightness-110 sm:right-6 md:bottom-6"
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path

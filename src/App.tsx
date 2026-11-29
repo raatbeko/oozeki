@@ -8,11 +8,15 @@ import { Ji } from './pages/Ji'
 import { Sozduk } from './pages/Sozduk'
 import { Konsultaciya } from './pages/Konsultaciya'
 import { ReelsTemplate } from './pages/ReelsTemplate'
+import { CoursesList, CoursePage } from './pages/Kurstar'
+import { KabinetHome, KabinetCourse, LessonPage } from './pages/Kabinet'
+import { Admin } from './pages/Admin'
 import { useEffect } from 'react'
 import { useContent } from './content/useContent'
 import { useTr } from './i18n'
 import { OrnamentBackground } from './components/OrnamentBackground'
 import { ChatWidget } from './components/ChatWidget'
+import { BottomBar } from './components/Menus'
 
 function NotFound() {
   const tr = useTr()
@@ -38,6 +42,15 @@ function Route({ path }: { path: string }) {
   if (path === '/sozduk') return <Sozduk />
   if (path === '/konsultaciya') return <Konsultaciya />
   if (path === '/reels-template') return <ReelsTemplate />
+  if (path === '/kurstar') return <CoursesList />
+  if (path === '/kabinet') return <KabinetHome />
+  if (path === '/admin') return <Admin />
+  const k = path.match(/^\/kurstar\/([\w-]+)$/)
+  if (k) return <CoursePage key={k[1]} id={k[1]} />
+  const kc = path.match(/^\/kabinet\/([\w-]+)$/)
+  if (kc) return <KabinetCourse key={kc[1]} id={kc[1]} />
+  const kl = path.match(/^\/kabinet\/([\w-]+)\/([\w-]+)$/)
+  if (kl) return <LessonPage key={kl[2]} courseId={kl[1]} lessonId={kl[2]} />
   const m = path.match(/^\/guides\/([\w-]+)$/)
   if (m) {
     const g = guideBySlug(m[1])
@@ -65,6 +78,8 @@ export default function App() {
         <Route path={path} />
       </div>
       <Footer />
+      <div className="h-[calc(3.5rem+env(safe-area-inset-bottom))] md:hidden" aria-hidden="true" />
+      <BottomBar path={path} />
       <ChatWidget />
     </>
   )

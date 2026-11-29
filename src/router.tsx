@@ -110,6 +110,21 @@ export function usePath() {
   return clean(path)
 }
 
+/** ?query бөлүгү — ошол эле беттин ичинде өзгөрсө да жаңыланат */
+export function useSearch() {
+  const [search, setSearch] = useState(() => location.search)
+  useEffect(() => {
+    const update = () => setSearch(location.search)
+    window.addEventListener(EVENT, update)
+    window.addEventListener('popstate', update)
+    return () => {
+      window.removeEventListener(EVENT, update)
+      window.removeEventListener('popstate', update)
+    }
+  }, [])
+  return new URLSearchParams(search)
+}
+
 export function Link({ href = '/', onClick, ...rest }: AnchorHTMLAttributes<HTMLAnchorElement>) {
   const handle = (e: MouseEvent<HTMLAnchorElement>) => {
     onClick?.(e)
