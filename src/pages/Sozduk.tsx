@@ -22,7 +22,7 @@ export function Sozduk() {
         <p>{tr('Промпт, токен, агент, артефакт… Ар бир сөз — жөнөкөй тил менен, бир-эки сүйлөм.', 'Промпт, токен, агент, артефакт… Каждое слово — простым языком, в одном-двух предложениях.')}</p>
       </PageHead>
 
-      <label className="mt-8 flex min-h-12 items-center gap-3 rounded-full border border-line bg-surface px-5 focus-within:border-accent/60">
+      <label className="mt-8 flex min-h-12 items-center gap-3 rounded-md border border-line bg-surface px-5 focus-within:border-accent/60">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true" className="shrink-0 text-ink-muted">
           <circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="2" />
           <path d="M20 20l-3.5-3.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />

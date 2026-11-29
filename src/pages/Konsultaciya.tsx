@@ -100,7 +100,7 @@ export function Konsultaciya() {
         <ol className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {flow.map((s, i) => (
             <li key={s.title} className="rounded-2xl border border-line bg-bg-soft p-5">
-              <span className="grid size-10 place-items-center rounded-full bg-accent font-serif text-lg font-bold text-white">{i + 1}</span>
+              <span className="grid size-10 place-items-center rounded-md bg-accent font-serif text-lg font-bold text-white">{i + 1}</span>
               <p className="mt-4 font-serif text-xl font-bold">{s.title}</p>
               <p className="mt-1 text-[15px] leading-relaxed text-ink-muted">{s.text}</p>
             </li>
@@ -120,7 +120,7 @@ export function Konsultaciya() {
             href={site.whatsapp}
             target="_blank"
             rel="noopener"
-            className="inline-flex min-h-12 items-center gap-2.5 rounded-full bg-accent px-6 font-semibold text-white transition hover:brightness-110"
+            className="inline-flex min-h-12 items-center gap-2.5 rounded-md bg-accent px-6 font-semibold text-white transition hover:brightness-110"
           >
             <WhatsAppIcon /> WhatsApp
           </a>
@@ -128,7 +128,7 @@ export function Konsultaciya() {
             href={site.telegram}
             target="_blank"
             rel="noopener"
-            className="inline-flex min-h-12 items-center gap-2.5 rounded-full border border-line bg-surface px-6 font-semibold hover:border-accent/50"
+            className="inline-flex min-h-12 items-center gap-2.5 rounded-md border border-line bg-surface px-6 font-semibold hover:border-accent/50"
           >
             <TelegramIcon /> Telegram
           </a>
@@ -136,7 +136,7 @@ export function Konsultaciya() {
             href={dm}
             target="_blank"
             rel="noopener"
-            className="inline-flex min-h-12 items-center gap-2.5 rounded-full border border-line bg-surface px-6 font-semibold hover:border-accent/50"
+            className="inline-flex min-h-12 items-center gap-2.5 rounded-md border border-line bg-surface px-6 font-semibold hover:border-accent/50"
           >
             <InstagramIcon /> {tr('Директ', 'Директ')}
           </a>

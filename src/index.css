@@ -18,6 +18,11 @@
   --color-code: #1f1b16;
   --color-claude: #d97757;
 
+  /* Минималдуу редизайн (30.11): пилюлялар жок — карточкалар 8px, баскычтар 6px, бейдждер 4px */
+  --radius-xl: 8px;
+  --radius-2xl: 8px;
+  --radius-3xl: 8px;
+
   --font-serif: 'PT Serif', Georgia, serif;
   --font-sans: 'Inter', system-ui, sans-serif;
 
@@ -643,4 +648,67 @@ html[data-nav-dir='back']::view-transition-new(page) {
   100% {
     box-shadow: 0 0 0 3px transparent, 0 0 0 10px transparent;
   }
+}
+
+/* ════════════════════════════════════════════════════════════
+   Минималдуу редизайн (30.11.2026, Figma «oozeki redesign»)
+   Көлөкө, данчык жана жарык жок; оюу өчүк; бир гана акцент.
+   ════════════════════════════════════════════════════════════ */
+body,
+[data-theme='dark'] body {
+  background: var(--color-bg);
+}
+body::before {
+  display: none;
+}
+
+.oz-guide-tag {
+  border-radius: 4px;
+}
+.oz-ability,
+.oz-ability:hover {
+  transform: none;
+  box-shadow: none;
+}
+.oz-ability-more {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--color-accent);
+}
+.oz-ability:hover .oz-ability-more,
+.oz-ability:focus-visible .oz-ability-more {
+  background: none;
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  transform: none;
+}
+
+.oz-modal-panel {
+  border-radius: 8px;
+  box-shadow: none;
+}
+@media (max-width: 640px) {
+  .oz-modal-panel {
+    border-radius: 12px 12px 0 0;
+  }
+}
+.oz-pop-copy {
+  box-shadow: none;
+}
+.oz-author-img {
+  filter: none;
+}
+.oz-step-num {
+  border-radius: 6px;
+}
+/* Secondary баскыч: жарыкта #cfc4b1 рамка, караңгыда — сызык түсү */
+.oz-btn-secondary {
+  border-color: #cfc4b1;
+}
+[data-theme='dark'] .oz-btn-secondary {
+  border-color: #4a4237;
 }

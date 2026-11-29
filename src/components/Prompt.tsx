@@ -36,7 +36,7 @@ export function CopyButton({ text, className = '' }: { text: string; className?:
       type="button"
       onClick={onClick}
       aria-live="polite"
-      className={`inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-sm font-semibold transition-colors ${
+      className={`inline-flex min-h-11 items-center gap-2 rounded-md px-4 text-sm font-semibold transition-colors ${
         done ? 'bg-emerald-600 text-white' : 'bg-accent text-white hover:brightness-110 active:translate-y-px'
       } ${className}`}
     >
@@ -234,7 +234,7 @@ export function PromptCard({ prompt, showGuide = false, popup = false }: { promp
           onMouseLeave={(e) => {
             if (pop && (e.nativeEvent as PointerEvent).pointerType !== 'touch') closePop()
           }}
-          className="oz-pop flex h-full flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-[0_10px_30px_-20px_rgba(35,32,27,.35)]"
+          className="oz-pop flex h-full flex-col overflow-hidden rounded-2xl border border-line bg-surface"
         >
           {/* Аталыш өйдөдө, баскычтар дайыма карточканын түбүндө — бардык карточкаларда бир сызыкта */}
           <header className={`flex flex-1 flex-col gap-[18px] p-5 ${pop ? 'border-b border-line' : ''}`}>
@@ -250,7 +250,7 @@ export function PromptCard({ prompt, showGuide = false, popup = false }: { promp
                 aria-controls={`${prompt.id}-body`}
                 aria-label={pop ? tr('Жабуу', 'Свернуть') : tr('Промптту ачуу', 'Открыть промпт')}
                 onClick={() => (pop ? closePop() : openPop())}
-                className="oz-pop-chev grid size-11 shrink-0 place-items-center rounded-full border border-line text-ink-muted transition hover:border-accent/60 hover:text-accent"
+                className="oz-pop-chev grid size-11 shrink-0 place-items-center rounded-md border border-line text-ink-muted transition hover:border-accent/60 hover:text-accent"
               >
                 <Chevron />
               </button>
@@ -267,7 +267,7 @@ export function PromptCard({ prompt, showGuide = false, popup = false }: { promp
   }
 
   return (
-    <article id={prompt.id} className="scroll-mt-28 overflow-hidden rounded-2xl border border-line bg-surface shadow-[0_10px_30px_-20px_rgba(35,32,27,.35)]">
+    <article id={prompt.id} className="scroll-mt-28 overflow-hidden rounded-2xl border border-line bg-surface">
       <header className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3 sm:px-5">
         <div className="min-w-0">
           <h3 className="font-serif text-[19px] leading-snug font-bold">{prompt.title}</h3>

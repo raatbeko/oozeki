@@ -201,7 +201,7 @@ export function HoloTunduk({ className = '' }: { className?: string }) {
       <canvas ref={ref} className="holo-canvas size-full" />
       {/* голограмманын сызыктары */}
       <div className="holo-lines absolute inset-0" />
-      <div className="holo-glow absolute inset-[18%] -z-10 rounded-full" />
+      <div className="holo-glow absolute inset-[18%] -z-10 rounded-md" />
     </div>
   )
 }

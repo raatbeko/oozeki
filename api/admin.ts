@@ -1,5 +1,6 @@
 // Башкаруу панели: GET /api/admin?view=… жана POST /api/admin { action, … }.
 // Ар бир суроодо колдонуучунун is_admin белгиси серверде текшерилет. Браузер базага түз жаза албайт.
+import { createHash } from 'node:crypto'
 import { adminClient, badOrigin, getUser, isAdmin, json } from './_supa.js'
 
 type DB = ReturnType<typeof adminClient>
@@ -137,6 +138,19 @@ export async function GET(request: Request): Promise<Response> {
       .limit(300)
     const map = await signMany((data ?? []).map((m) => m.attachment_path).filter((x): x is string => !!x), 900)
     return json(200, { messages: (data ?? []).map((m) => ({ ...m, image: m.attachment_path ? (map.get(m.attachment_path) ?? null) : null })) })
+  }
+
+  if (view === 'videoStatus') {
+    // Bunny видеонун абалы: 0 түзүлдү, 1 жүктөлдү, 2 иштетилүүдө, 3 транскоддолууда, 4 даяр, 5 ката
+    const lib = process.env.BUNNY_LIBRARY_ID
+    const key = process.env.BUNNY_API_KEY
+    const vid = str(q.get('id'), 80)
+    if (!lib || !key) return json(503, { error: 'bunny_not_configured' })
+    if (!/^[0-9a-f-]{36}$/i.test(vid)) return json(400, { error: 'bad_id' })
+    const r = await fetch(`https://video.bunnycdn.com/library/${lib}/videos/${vid}`, { headers: { AccessKey: key, accept: 'application/json' } })
+    if (!r.ok) return json(r.status === 404 ? 404 : 502, { error: 'bunny' })
+    const v = (await r.json()) as { status?: number; encodeProgress?: number; length?: number }
+    return json(200, { status: v.status ?? 0, progress: v.encodeProgress ?? 0, length: v.length ?? 0 })
   }
 
   if (view === 'courses') {
@@ -344,6 +358,28 @@ export async function POST(request: Request): Promise<Response> {
       })
       return done(error, { id })
     }
+    case 'video.create': {
+      // Bunny'де бош видео түзүп, браузерге ушул бир видеого гана жүктөө уруксатын беребиз.
+      // API ачкыч серверде калат; браузер кол тамганы гана алат (TUS, 6 саатка).
+      const lib = process.env.BUNNY_LIBRARY_ID
+      const key = process.env.BUNNY_API_KEY
+      if (!lib || !key) return json(503, { error: 'bunny_not_configured' })
+      const title = str(body.title, 200) || 'oozeki lesson'
+      const r = await fetch(`https://video.bunnycdn.com/library/${lib}/videos`, {
+        method: 'POST',
+        headers: { AccessKey: key, 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ title }),
+      })
+      if (!r.ok) {
+        console.error('bunny create failed', r.status, await r.text().catch(() => ''))
+        return json(502, { error: 'bunny' })
+      }
+      const { guid } = (await r.json()) as { guid: string }
+      const expire = Math.floor(Date.now() / 1000) + 6 * 3600
+      const signature = createHash('sha256').update(`${lib}${key}${expire}${guid}`).digest('hex')
+      return json(200, { ok: true, videoId: guid, libraryId: lib, expire, signature })
+    }
+
     case 'lesson.delete':
       return done((await db.from('lessons').delete().eq('id', str(body.id, 40))).error)
     case 'move': {

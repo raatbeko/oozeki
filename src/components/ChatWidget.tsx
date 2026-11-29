@@ -189,7 +189,7 @@ export function ChatWidget() {
           type="button"
           onClick={() => setOpen(true)}
           aria-label={tr('Жардамчыга суроо берүү', 'Задать вопрос помощнику')}
-          className="fixed right-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-[45] inline-flex min-h-13 items-center gap-2.5 rounded-full bg-accent py-3 pr-5 pl-4 font-semibold text-white shadow-[0_12px_30px_-10px_rgba(194,69,47,.75)] transition hover:brightness-110 sm:right-6 md:bottom-6"
+          className="fixed right-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-[45] inline-flex min-h-13 items-center gap-2.5 rounded-md bg-accent py-3 pr-5 pl-4 font-semibold text-white transition hover:brightness-110 sm:right-6 md:bottom-6"
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path
@@ -217,10 +217,10 @@ export function ChatWidget() {
           role="dialog"
           aria-modal="false"
           aria-label={tr('Сайттын жардамчысы', 'Помощник сайта')}
-          className="fixed inset-x-0 bottom-0 z-[60] flex h-[85dvh] flex-col overflow-hidden rounded-t-3xl border border-line bg-bg shadow-[0_-20px_60px_-20px_rgba(0,0,0,.6)] sm:inset-x-auto sm:right-6 sm:bottom-6 sm:h-[min(620px,80dvh)] sm:w-[400px] sm:rounded-3xl"
+          className="fixed inset-x-0 bottom-0 z-[60] flex h-[85dvh] flex-col overflow-hidden rounded-t-3xl border border-line bg-bg sm:inset-x-auto sm:right-6 sm:bottom-6 sm:h-[min(620px,80dvh)] sm:w-[400px] sm:rounded-3xl"
         >
           <header className="flex items-center gap-3 border-b border-line px-4 py-3">
-            <span className="grid size-10 place-items-center rounded-full bg-accent-soft">
+            <span className="grid size-10 place-items-center rounded-md bg-accent-soft">
               <Tunduk size={22} className="text-accent" />
             </span>
             <div className="min-w-0 flex-1">
@@ -231,7 +231,7 @@ export function ChatWidget() {
               <button
                 type="button"
                 onClick={() => setMsgs([])}
-                className="min-h-9 rounded-full px-3 text-[12.5px] font-medium text-ink-muted hover:bg-bg-soft hover:text-ink"
+                className="min-h-9 rounded-md px-3 text-[12.5px] font-medium text-ink-muted hover:bg-bg-soft hover:text-ink"
               >
                 {tr('Тазалоо', 'Очистить')}
               </button>
@@ -240,7 +240,7 @@ export function ChatWidget() {
               type="button"
               onClick={() => setOpen(false)}
               aria-label={tr('Жабуу', 'Закрыть')}
-              className="grid size-10 place-items-center rounded-full text-ink-muted hover:bg-bg-soft hover:text-ink"
+              className="grid size-10 place-items-center rounded-md text-ink-muted hover:bg-bg-soft hover:text-ink"
             >
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
@@ -263,7 +263,7 @@ export function ChatWidget() {
                       key={s}
                       type="button"
                       onClick={() => send(s)}
-                      className="rounded-full border border-line bg-surface px-3.5 py-2 text-left text-[13.5px] hover:border-accent/50"
+                      className="rounded-md border border-line bg-surface px-3.5 py-2 text-left text-[13.5px] hover:border-accent/50"
                     >
                       {s}
                     </button>
@@ -285,7 +285,7 @@ export function ChatWidget() {
                       {[0, 1, 2].map((d) => (
                         <span
                           key={d}
-                          className="size-1.5 rounded-full bg-ink-muted"
+                          className="size-1.5 rounded-md bg-ink-muted"
                           style={{ animation: `oz-dot 1s ease-in-out ${d * 0.15}s infinite` }}
                         />
                       ))}

@@ -98,9 +98,9 @@ export function GuidePage({ guide }: { guide: GuideT }) {
         <p>{guide.intro}</p>
       </PageHead>
       <div className="mt-6 flex flex-wrap gap-2 text-[14px]">
-        <span className="rounded-full bg-accent-soft px-3.5 py-1.5 font-semibold text-accent">{guide.time}</span>
+        <span className="rounded-md bg-accent-soft px-3.5 py-1.5 font-semibold text-accent">{guide.time}</span>
         {guide.need.map((n) => (
-          <span key={n} className="rounded-full border border-line bg-surface px-3.5 py-1.5">
+          <span key={n} className="rounded-md border border-line bg-surface px-3.5 py-1.5">
             {n}
           </span>
         ))}
@@ -132,7 +132,7 @@ export function GuidePage({ guide }: { guide: GuideT }) {
             return (
               <section key={s.title} id={`shag-${i + 1}`} className="scroll-mt-28">
                 <div className="flex items-center gap-4">
-                  <span className="grid size-11 shrink-0 place-items-center rounded-full bg-accent font-serif text-xl font-bold text-white">
+                  <span className="grid size-11 shrink-0 place-items-center rounded-md bg-accent font-serif text-xl font-bold text-white">
                     {i + 1}
                   </span>
                   <h2 className="font-serif text-[clamp(1.5rem,4vw,2.1rem)] leading-tight font-bold tracking-tight">{s.title}</h2>
@@ -145,7 +145,7 @@ export function GuidePage({ guide }: { guide: GuideT }) {
                     <ul className="grid gap-2">
                       {s.list.map((l) => (
                         <li key={l} className="flex gap-3 rounded-xl border border-line bg-surface px-4 py-3">
-                          <span className="mt-2.5 size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
+                          <span className="mt-2.5 size-1.5 shrink-0 rounded-md bg-accent" aria-hidden="true" />
                           <span>{l}</span>
                         </li>
                       ))}

@@ -51,6 +51,7 @@ interface Body {
   image?: string // base64 JPEG, префикссиз
   force?: boolean
   lang?: string
+  action?: 'cancel' // окуучу текшерилип жаткан чекти алмаштырат
 }
 
 interface Extracted {
@@ -134,7 +135,7 @@ export async function POST(request: Request): Promise<Response> {
   const lang: Lang = body.lang === 'ru' ? 'ru' : 'ky'
   const text = (body.text ?? '').trim().slice(0, MAX_TEXT)
   const image = typeof body.image === 'string' ? body.image : ''
-  if (!text && !image) return json(400, { error: 'empty' })
+  if (!text && !image && body.action !== 'cancel') return json(400, { error: 'empty' })
   if (image.length > MAX_IMAGE_B64) return json(413, { error: 'image_too_big' })
 
   // Чек чын эле JPEG болушу керек (браузер ушундай кылып жиберет)
@@ -183,6 +184,32 @@ export async function POST(request: Request): Promise<Response> {
       { status: 'pending' },
     )
 
+  // ── Чекти алмаштыруу: текшерилип жаткан төлөм «cancelled» болот, чат кайра ачылат ──
+  if (body.action === 'cancel') {
+    const { data: rows } = await db
+      .from('payments')
+      .update({ status: 'cancelled', reviewed_at: new Date().toISOString() })
+      .eq('user_id', uid)
+      .eq('course_id', courseId)
+      .eq('status', 'pending') // админ ошол эле учурда бекитсе — анын чечими күчтүү
+      .select('id')
+    if (!rows?.length) return json(409, { error: 'not_pending' })
+    waitUntil(
+      (async () => {
+        const { data: prof } = await db.from('profiles').select('full_name,email').eq('id', uid).maybeSingle()
+        await notifyAdmin(`↩️ Чек алмаштырылды (эскиси жокко чыгарылды): ${clean(prof?.full_name || prof?.email || auth.user.email)}`)
+      })(),
+    )
+    return reply(
+      t(
+        lang,
+        'Мурунку чек жокко чыгарылды. QR аркылуу төлөп, жаңы чектин скриншотун ушул жерге жибериңиз.',
+        'Прошлый чек отменён. Оплатите по QR и отправьте сюда скриншот нового чека.',
+      ),
+      { status: 'unpaid' },
+    )
+  }
+
   // ── Чек ───────────────────────────────────────────────
   if (image && buf) {
     const userText = text || '📎 Чек'
@@ -195,10 +222,12 @@ export async function POST(request: Request): Promise<Response> {
     const hash = createHash('sha256').update(buf).digest('hex')
     const path = `${uid}/${randomUUID()}.jpg`
     // Сактоо, чекти окуу жана дубликатты текшерүү — параллель
+    let aiFailed = false
     const [up, ex, sameHash] = await Promise.all([
       db.storage.from('receipts').upload(path, buf, { contentType: 'image/jpeg', upsert: false }),
-      extractReceipt(image).catch((e) => (console.error('receipt extract failed', e), null)),
-      db.from('payments').select('id').eq('receipt_hash', hash).neq('status', 'rejected').limit(1),
+      extractReceipt(image).catch((e) => (console.error('receipt extract failed', e), (aiFailed = true), null)),
+      // Ушул эле сүрөт мурун колдонулганбы (кабыл алынган же текшерилип жаткан төлөмдө)
+      db.from('payments').select('id').eq('receipt_hash', hash).in('status', ['pending', 'approved']).limit(1),
     ])
     if (up.error) {
       console.error('receipt upload failed', up.error)
@@ -208,9 +237,14 @@ export async function POST(request: Request): Promise<Response> {
     const userIns = insertMsg('user', userText, path)
 
     const flags: string[] = []
-    if (!ex || !ex.is_receipt || !ex.readable) flags.push('unreadable')
-    if (ex?.amount != null && Math.round(ex.amount) !== expected) flags.push('amount_mismatch')
-    if (ex?.amount == null) flags.push('no_amount')
+    if (aiFailed) flags.push('ai_failed')
+    else {
+      if (!ex || !ex.is_receipt || !ex.readable) flags.push('unreadable')
+      else if (ex.amount == null) flags.push('no_amount')
+      if (ex?.amount != null && Math.round(ex.amount) < expected) flags.push('amount_mismatch')
+      if (ex?.amount != null && Math.round(ex.amount) > expected) flags.push('amount_more')
+      if (ex?.currency && !/^(kgs|сом|som|c|с)$/i.test(ex.currency.replace(/[.\s]/g, ''))) flags.push('currency')
+    }
     // Алуучу: PAY_RECIPIENT (үтүр менен бир нече ат) — болсо гана текшеребиз
     const recipients = (process.env.PAY_RECIPIENT ?? '').split(',').map((x) => norm(x)).filter(Boolean)
     if (recipients.length && ex?.recipient) {
@@ -221,28 +255,47 @@ export async function POST(request: Request): Promise<Response> {
       const d = Date.parse(ex.date)
       if (Number.isFinite(d) && (Date.now() - d > MAX_RECEIPT_AGE_DAYS * 86400_000 || d - Date.now() > 86400_000)) flags.push('old_date')
     }
-    if (sameHash.data?.length) flags.push('duplicate_image')
     const txn = ex?.txn_id || null
-    if (txn) {
-      const { data: sameTxn } = await db.from('payments').select('id').eq('txn_id', txn).neq('status', 'rejected').limit(1)
-      if (sameTxn?.length) flags.push('duplicate_txn')
+    const sameTxn = txn ? (await db.from('payments').select('id').eq('txn_id', txn).in('status', ['pending', 'approved']).limit(1)).data : null
+
+    // Катуу тыюу: бул чек мурун колдонулган — «ошентсе да жөнөт» жок
+    if (sameHash.data?.length || sameTxn?.length) {
+      await userIns
+      waitUntil(
+        (async () => {
+          const { data: prof } = await db.from('profiles').select('full_name,email').eq('id', uid).maybeSingle()
+          await notifyAdmin(`🚫 Колдонулган чек кайра жиберилди: ${clean(prof?.full_name || prof?.email || auth.user.email)} (${sameHash.data?.length ? 'ошол эле сүрөт' : 'ошол эле транзакция'})`)
+        })(),
+      )
+      return reply(
+        t(
+          lang,
+          'Бул чек мурун башка төлөмдө колдонулган, ошондуктан кабыл ала албайм. Өзүңүздүн которууңуздун чегин жибериңиз. Ката болсо — автор менен байланышыңыз.',
+          'Этот чек уже использовался в другой оплате, поэтому принять его не могу. Отправьте чек своего перевода. Если это ошибка — свяжитесь с автором.',
+        ),
+      )
     }
 
-    const soft = flags.includes('unreadable') || flags.includes('amount_mismatch') || flags.includes('no_amount')
-    if (soft && !body.force) {
+    // Жумшак текшерүүлөр: адам оңдоп кайра жиберет же «Ошентсе да жөнөт» басат
+    const amt = ex?.amount != null ? `${ex.amount}${ex.currency ? ' ' + ex.currency : ''}` : ''
+    const reasons: [string, string, string][] = [
+      ['unreadable', 'Бул чек эмес окшойт же начар окулуп жатат.', 'Это не похоже на чек или он плохо читается.'],
+      ['no_amount', 'Чектен сумманы таба албадым — скриншот кесилип калган окшойт.', 'Не нашёл в чеке сумму — похоже, скриншот обрезан.'],
+      ['amount_mismatch', `Чекте ${amt}, ал эми курстун баасы ${expected} сом.`, `В чеке ${amt}, а стоимость курса ${expected} сом.`],
+      ['currency', `Чектеги валюта (${ex?.currency}) сом эмес окшойт.`, `Валюта в чеке (${ex?.currency}) похоже не сом.`],
+      ['recipient_mismatch', `Чекте алуучу «${ex?.recipient}» — бул биздин эсеп эмес окшойт. QR туура сканерленгенин текшериңиз.`, `Получатель в чеке «${ex?.recipient}» — похоже, это не наш счёт. Проверьте, тот ли QR отсканирован.`],
+      ['old_date', `Чектин күнү (${ex?.date}) эски же туура эмес окшойт.`, `Дата в чеке (${ex?.date}) похоже старая или неверная.`],
+    ]
+    const hit1 = reasons.find(([f]) => flags.includes(f))
+    if (hit1 && !body.force) {
       await userIns
-      const why = flags.includes('unreadable')
-        ? t(lang, 'Чек начар окулуп жатат же бул чек эмес окшойт.', 'Чек плохо читается или это не похоже на чек.')
-        : flags.includes('amount_mismatch')
-          ? t(lang, `Чектеги сумма (${ex?.amount}) ${expected} сомго дал келбейт.`, `Сумма в чеке (${ex?.amount}) не совпадает с ${expected} сом.`)
-          : t(lang, 'Чектен сумманы таба албадым.', 'Не нашёл в чеке сумму.')
       return reply(
-        why +
+        t(lang, hit1[1], hit1[2]) +
           ' ' +
           t(
             lang,
-            'Тиркемеден чекти толук жана тиктеп скриншот кылып, кайра жибериңиз. Эгер чек туура экенине ишенсеңиз — «Ошентсе да жөнөт» баскычын басыңыз, автор өзү карайт.',
-            'Сделайте полный и чёткий скриншот чека из приложения и отправьте ещё раз. Если уверены, что чек верный, — нажмите «Всё равно отправить», автор проверит сам.',
+            'Банк тиркемесинен чекти толук скриншот кылып, кайра жибериңиз. Эгер чек туура экенине ишенсеңиз — «Ошентсе да жөнөт» баскычын басыңыз, автор өзү карайт.',
+            'Сделайте полный скриншот чека из банковского приложения и отправьте ещё раз. Если уверены, что чек верный, — нажмите «Всё равно отправить», автор проверит сам.',
           ),
         { needsConfirm: true },
       )
@@ -260,7 +313,7 @@ export async function POST(request: Request): Promise<Response> {
         receipt_hash: hash,
         extracted: ex,
         ai_flags: flags,
-        txn_id: flags.includes('duplicate_txn') ? null : txn,
+        txn_id: txn,
       }),
       userIns,
     ])

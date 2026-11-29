@@ -1,11 +1,15 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link, navigate, useTitle } from '../router'
 import { PageHead } from '../components/Layout'
-import { BackButton } from '../components/BackButton'
 import { useLang, useTr } from '../i18n'
 import { useAuth } from '../lib/auth'
 import { supabase } from '../lib/supabase'
 import { canOpen, getCourse, listCoursesWithPrice, myEnrollment, som, type Course, type CourseFull, type Tariff } from '../lib/courses'
+
+/* ── Жалпы баскычтар (минималдуу дизайн) ─────────────────── */
+export const btnPrimary = 'inline-flex h-12 items-center justify-center rounded-md bg-accent px-6 text-[16px] font-semibold text-white transition-colors hover:bg-[#a83a26]'
+export const btnSecondary =
+  'oz-btn-secondary inline-flex h-12 items-center justify-center rounded-md border px-6 text-[16px] font-semibold text-ink transition-colors hover:border-ink hover:bg-bg-soft'
 
 export function Lock({ className = '' }: { className?: string }) {
   return (
@@ -19,9 +23,9 @@ export function Lock({ className = '' }: { className?: string }) {
 export function Soon() {
   const tr = useTr()
   return (
-    <div className="mt-10 rounded-3xl border border-line bg-surface p-8 text-center">
+    <div className="mt-10 rounded-lg border border-line p-8 text-center">
       <p className="font-serif text-2xl font-bold">{tr('Жакында', 'Скоро')}</p>
-      <p className="mt-2 text-ink-muted">{tr('Курстар даярдалып жатат. Instagram\'да жарыялайм.', 'Курсы готовятся. Объявлю в Instagram.')}</p>
+      <p className="mt-2 text-ink-muted">{tr("Курстар даярдалып жатат. Instagram'да жарыялайм.", 'Курсы готовятся. Объявлю в Instagram.')}</p>
     </div>
   )
 }
@@ -31,16 +35,16 @@ export function Price({ t, size = 'lg' }: { t: Tariff; size?: 'lg' | 'md' }) {
   return (
     <p className="flex flex-wrap items-baseline gap-x-3">
       {t.old_price_som && t.old_price_som > t.price_som && (
-        <s className={`text-ink-muted ${size === 'lg' ? 'text-xl' : 'text-lg'}`} aria-label={`${som(t.old_price_som)} ордуна`}>
+        <s className={`text-ink-muted ${size === 'lg' ? 'text-lg' : 'text-base'}`} aria-label={`${som(t.old_price_som)} ордуна`}>
           {som(t.old_price_som)}
         </s>
       )}
-      <span className={`font-serif font-bold text-accent ${size === 'lg' ? 'text-4xl sm:text-5xl' : 'text-3xl'}`}>{som(t.price_som)}</span>
+      <span className={`font-serif font-bold text-ink ${size === 'lg' ? 'text-[40px] leading-none' : 'text-3xl'}`}>{som(t.price_som)}</span>
     </p>
   )
 }
 
-function useEnroll() {
+export function useEnroll() {
   const { session, signIn } = useAuth()
   return (courseId: string, level: number) => {
     const to = `/kabinet/${courseId}?tariff=${level}`
@@ -49,57 +53,97 @@ function useEnroll() {
   }
 }
 
-function CourseCard({ course, tariff }: { course: Course; tariff: Tariff | null }) {
+/** «Эмнелерди үйрөнөсүз» — бир булак (courses.highlights): карточкада да, курстун барагында да. */
+export function useHighlights(course: Course) {
+  const { lang } = useLang()
+  return lang === 'ru' ? course.highlights_ru : course.highlights_ky
+}
+
+/** Сатып алуу блогу: эски баа, баа, «бир жолу · чек аркылуу», баскычтар. */
+function BuyBox({ course, tariff, owned, compact, children }: { course: Course; tariff: Tariff; owned?: boolean; compact?: boolean; children?: ReactNode }) {
+  const tr = useTr()
+  const enroll = useEnroll()
+  return (
+    <div className="flex flex-col gap-4 rounded-lg bg-bg-soft p-6">
+      <Price t={tariff} />
+      <p className="text-[14px] text-ink-muted">{tr('Бир жолу төлөйсүң · чек аркылуу', 'Оплата один раз · по чеку')}</p>
+      {owned ? (
+        <Link href={`/kabinet/${course.id}`} className={btnPrimary}>
+          {tr('Курска өтүү', 'Перейти к курсу')} →
+        </Link>
+      ) : (
+        <button type="button" onClick={() => enroll(course.id, tariff.level)} className={btnPrimary}>
+          {tr('Курсту сатып алуу', 'Купить курс')}
+        </button>
+      )}
+      {!compact && (
+        <Link href={`/kurstar/${course.id}`} className={btnSecondary}>
+          {tr('Программаны көрүү', 'Смотреть программу')}
+        </Link>
+      )}
+      {children}
+    </div>
+  )
+}
+
+/** Курстун карточкасы: сол жакта эмне бар, оң жакта сатып алуу. */
+export function CourseCard({ course, tariff }: { course: Course; tariff: Tariff | null }) {
   const tr = useTr()
   const { lang } = useLang()
-  const enroll = useEnroll()
   const tt = (ky: string, ru: string) => (lang === 'ru' ? ru : ky)
-  const highlights = lang === 'ru' ? course.highlights_ru : course.highlights_ky
+  const highlights = useHighlights(course)
   return (
-    <article className="overflow-hidden rounded-3xl border border-line bg-surface">
-      {course.cover_url && <img src={course.cover_url} alt="" className="aspect-[21/9] w-full object-cover" loading="lazy" />}
-      <div className="p-6 sm:p-10">
-        {!course.published && (
-          <span className="mb-3 inline-block rounded-full bg-bg-soft px-2.5 py-0.5 text-[12px] font-semibold text-ink-muted">
-            {tr('Жашыруун (админ гана көрөт)', 'Скрыт (видит только админ)')}
-          </span>
-        )}
-        <p className="text-[13px] font-semibold tracking-[0.18em] text-accent uppercase">{tr('Негизги курс', 'Основной курс')}</p>
-        <h2 className="mt-2 font-serif text-[clamp(1.9rem,5vw,2.8rem)] leading-tight font-bold tracking-tight">{tt(course.title_ky, course.title_ru)}</h2>
-
-        {highlights.length > 0 && (
-          <>
-            <h3 className="mt-8 font-serif text-xl font-bold">{tr('Эмнелерди үйрөнөсүз', 'Что будем изучать')}</h3>
-            <ul className="mt-4 grid gap-3 sm:grid-cols-2">
-              {highlights.map((h) => (
-                <li key={h} className="flex gap-3 text-[15.5px] leading-snug">
-                  <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-accent/15 text-[12px] font-bold text-accent">✓</span>
-                  {h}
-                </li>
-              ))}
-            </ul>
-          </>
-        )}
-
-        <div className="mt-6 flex flex-col gap-4 border-t border-line pt-5 sm:mt-10 sm:flex-row sm:items-end sm:justify-between sm:pt-8">
-          {tariff && <Price t={tariff} />}
-          <div className="grid gap-2.5 sm:flex sm:flex-wrap sm:gap-3">
-            {tariff && (
-              <button
-                type="button"
-                onClick={() => enroll(course.id, tariff.level)}
-                className="inline-flex min-h-13 items-center justify-center rounded-full bg-accent px-8 text-[17px] font-semibold text-white shadow-[0_8px_20px_-8px_rgba(194,69,47,.6)] transition hover:brightness-110"
-              >
-                {tr('Курсту сатып алуу', 'Купить курс')}
-              </button>
-            )}
-            <Link href={`/kurstar/${course.id}`} className="inline-flex min-h-12 items-center justify-center rounded-full border border-line px-6 font-semibold hover:border-accent/50">
-              {tr('Толук программа', 'Вся программа')}
-            </Link>
-          </div>
+    <article className="grid gap-6 rounded-lg border border-line p-5 sm:p-8 md:grid-cols-[minmax(0,1fr)_320px] md:gap-10">
+      <div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded bg-accent-soft px-2 py-1 text-[12px] font-semibold tracking-wide text-accent uppercase">{tr('Негизги курс', 'Основной курс')}</span>
+          {!course.published && <span className="rounded bg-bg-soft px-2 py-1 text-[12px] font-semibold text-ink-muted">{tr('Жашыруун', 'Скрыт')}</span>}
         </div>
+        <h2 className="mt-3 font-serif text-[clamp(1.75rem,4.4vw,2.5rem)] leading-tight font-bold tracking-tight">{tt(course.title_ky, course.title_ru)}</h2>
+        {highlights.length > 0 && (
+          <ul className="mt-5 grid gap-2.5">
+            {highlights.slice(0, 4).map((h) => (
+              <li key={h} className="flex gap-3 text-[15.5px] leading-snug">
+                <span className="mt-0.5 shrink-0 font-semibold text-accent">✓</span>
+                {h}
+              </li>
+            ))}
+          </ul>
+        )}
+        {highlights.length > 4 && (
+          <Link href={`/kurstar/${course.id}`} className="mt-4 inline-flex text-[15px] font-semibold text-accent hover:underline">
+            {tr(`Дагы ${highlights.length - 4} тема`, `Ещё ${highlights.length - 4} темы`)} →
+          </Link>
+        )}
       </div>
+      {tariff && <BuyBox course={course} tariff={tariff} />}
     </article>
+  )
+}
+
+/** «Кантип сатып алам» — 3 кадам */
+export function HowToBuy() {
+  const tr = useTr()
+  const steps = [
+    [tr('Төлө', 'Оплати'), tr('QR аркылуу каалаган банк тиркемесинен.', 'По QR из любого банковского приложения.')],
+    [tr('Чекти жүктө', 'Загрузи чек'), tr('Скриншотту кабинеттеги чатка жибер.', 'Отправь скриншот в чат кабинета.')],
+    [tr('Кабинеттен ач', 'Открой в кабинете'), tr('Автор текшерип, курсту ачат — адатта бир нече сааттын ичинде.', 'Автор проверит и откроет курс — обычно в течение нескольких часов.')],
+  ]
+  return (
+    <section className="mt-14 border-t border-line pt-10" aria-labelledby="howto">
+      <h2 id="howto" className="font-serif text-2xl font-bold tracking-tight sm:text-3xl">
+        {tr('Кантип сатып алам', 'Как купить')}
+      </h2>
+      <ol className="mt-6 grid gap-6 sm:grid-cols-3">
+        {steps.map(([title, text], i) => (
+          <li key={title}>
+            <span className="font-serif text-[15px] font-bold text-accent">{String(i + 1).padStart(2, '0')}</span>
+            <p className="mt-1 font-semibold">{title}</p>
+            <p className="mt-1 text-[15px] leading-relaxed text-ink-muted">{text}</p>
+          </li>
+        ))}
+      </ol>
+    </section>
   )
 }
 
@@ -123,20 +167,45 @@ export function CoursesList() {
       ) : !supabase || items.length === 0 ? (
         <Soon />
       ) : (
-        <div className="grid gap-8 sm:mt-10">
-          {items.map(({ course, tariff }) => (
-            <CourseCard key={course.id} course={course} tariff={tariff} />
-          ))}
-        </div>
+        <>
+          <div className="grid gap-8 sm:mt-10">
+            {items.map(({ course, tariff }) => (
+              <CourseCard key={course.id} course={course} tariff={tariff} />
+            ))}
+          </div>
+          <HowToBuy />
+        </>
       )}
     </main>
+  )
+}
+
+function Crumbs({ items }: { items: { href?: string; label: string }[] }) {
+  return (
+    <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-[14px] text-ink-muted">
+      {items.map((it, i) => (
+        <span key={i} className="flex items-center gap-2">
+          {i > 0 && <span aria-hidden="true">/</span>}
+          {it.href ? (
+            <Link href={it.href} className="hover:text-ink">
+              {it.label}
+            </Link>
+          ) : (
+            <span className="text-ink" aria-current="page">
+              {it.label}
+            </span>
+          )}
+        </span>
+      ))}
+    </nav>
   )
 }
 
 export function CoursePage({ id }: { id: string }) {
   const tr = useTr()
   const { lang } = useLang()
-  const { session, signIn } = useAuth()
+  const { session } = useAuth()
+  const enroll = useEnroll()
   const [data, setData] = useState<CourseFull | null | undefined>(undefined)
   const [level, setLevel] = useState(0)
   useTitle(data ? (lang === 'ru' ? data.course.title_ru : data.course.title_ky) : tr('Курс', 'Курс'))
@@ -149,118 +218,150 @@ export function CoursePage({ id }: { id: string }) {
     else setLevel(0)
   }, [id, session])
 
+  const highlights = data ? (lang === 'ru' ? data.course.highlights_ru : data.course.highlights_ky) : []
+
   if (data === undefined) return <main className="mx-auto max-w-5xl px-4 py-16 text-ink-muted">…</main>
   if (data === null)
     return (
       <main className="mx-auto max-w-5xl px-4 pt-6 sm:px-6">
-        <BackButton fallback="/kurstar" />
+        <Crumbs items={[{ href: '/kurstar', label: tr('Курстар', 'Курсы') }]} />
         <Soon />
       </main>
     )
 
   const { course, tariffs, modules } = data
   const tt = (ky: string, ru: string) => (lang === 'ru' ? ru : ky)
-  const enroll = (lvl: number) => {
-    const to = `/kabinet/${course.id}?tariff=${lvl}`
-    if (session) navigate(to)
-    else signIn(to)
-  }
+  const base = tariffs[0]
+  const facts = [
+    [tr('Формат', 'Формат'), tr('Видео сабактар + текст', 'Видеоуроки + текст')],
+    [tr('Колдоо', 'Поддержка'), tr('Жабык Telegram-топ', 'Закрытая Telegram-группа')],
+    [tr('Төлөм', 'Оплата'), tr('QR · чек аркылуу', 'QR · по чеку')],
+  ]
 
   return (
-    <main className="mx-auto max-w-5xl px-4 pt-6 pb-20 sm:px-6 md:pt-10">
-      <BackButton fallback="/kurstar" />
-      <PageHead kicker={tr('Курс', 'Курс')} title={tt(course.title_ky, course.title_ru)}>
-        <p>{tt(course.description_ky, course.description_ru)}</p>
-      </PageHead>
-
-      {level > 0 && (
-        <Link href={`/kabinet/${course.id}`} className="mt-6 inline-flex min-h-12 items-center rounded-full bg-accent px-7 font-semibold text-white">
-          {tr('Курска өтүү', 'Перейти к курсу')} →
-        </Link>
-      )}
-
-      <section className="mt-12" aria-labelledby="tariffs">
-        <h2 id="tariffs" className="font-serif text-3xl font-bold tracking-tight">{tr('Тарифтер', 'Тарифы')}</h2>
-        <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {tariffs.map((t) => {
-            const owned = level >= t.level
-            return (
-              <article key={t.id} className="flex flex-col rounded-3xl border border-line bg-surface p-6">
-                <h3 className="font-serif text-xl font-bold">{tt(t.title_ky, t.title_ru)}</h3>
-                <div className="mt-2">
-                  <Price t={t} size="md" />
-                </div>
-                <ul className="mt-4 grid gap-2 text-[15px] text-ink-muted">
-                  {(lang === 'ru' ? t.features_ru : t.features_ky).map((f) => (
-                    <li key={f} className="flex gap-2">
-                      <span className="text-accent">✓</span>
-                      {f}
-                    </li>
-                  ))}
-                </ul>
-                <button
-                  type="button"
-                  disabled={owned}
-                  onClick={() => enroll(t.level)}
-                  className="mt-6 inline-flex min-h-12 items-center justify-center rounded-full bg-accent px-6 font-semibold text-white transition hover:brightness-110 disabled:bg-bg-soft disabled:text-ink-muted"
-                >
-                  {owned ? tr('Сизде ачык', 'У вас открыт') : level > 0 ? tr('Тарифти көтөрүү', 'Повысить тариф') : tr('Курсту сатып алуу', 'Купить курс')}
-                </button>
-              </article>
-            )
-          })}
-        </div>
-        {!session && <p className="mt-4 text-[14px] text-ink-muted">{tr('Жазылуу үчүн Google аркылуу кирүү керек.', 'Для записи нужно войти через Google.')}</p>}
-      </section>
-
-      <section className="mt-16" aria-labelledby="program">
-        <h2 id="program" className="font-serif text-3xl font-bold tracking-tight">{tr('Программа', 'Программа')}</h2>
-        <div className="mt-6 grid gap-4">
-          {modules.map((m, i) => {
-            const tariff = tariffs.find((t) => t.level === m.required_level)
-            return (
-              <div key={m.id} className="rounded-2xl border border-line bg-surface p-5">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <h3 className="font-serif text-xl font-bold">
-                    {i + 1}. {tt(m.title_ky, m.title_ru)}
-                  </h3>
-                  {m.required_level > 1 && tariff && (
-                    <span className="rounded-full bg-bg-soft px-2.5 py-0.5 text-[12.5px] font-semibold text-ink-muted">
-                      «{tt(tariff.title_ky, tariff.title_ru)}» {tr('тарифинде', 'в тарифе')}
-                    </span>
-                  )}
-                </div>
-                <ul className="mt-3 grid gap-1.5">
-                  {m.lessons.map((l) => {
-                    const open = canOpen(m, l, level)
-                    const label = (
-                      <>
-                        {!open && <Lock className="shrink-0 text-ink-muted" />}
-                        <span>{tt(l.title_ky, l.title_ru)}</span>
-                        {l.is_free_preview && <span className="rounded-full bg-accent/10 px-2 text-[12px] font-semibold text-accent">{tr('бекер', 'бесплатно')}</span>}
-                        {l.duration_min && <span className="ml-auto text-[13px] text-ink-muted">{l.duration_min} {tr('мүн', 'мин')}</span>}
-                      </>
-                    )
-                    return (
-                      <li key={l.id}>
-                        {open ? (
-                          <Link href={`/kabinet/${course.id}/${l.id}`} className="flex min-h-10 items-center gap-2 rounded-lg px-2 text-[15px] hover:bg-bg-soft">
-                            {label}
-                          </Link>
-                        ) : (
-                          <div className="flex min-h-10 items-center gap-2 px-2 text-[15px] text-ink-muted">{label}</div>
-                        )}
-                      </li>
-                    )
-                  })}
-                  {m.lessons.length === 0 && <li className="px-2 text-[14px] text-ink-muted">{tr('Сабактар даярдалып жатат', 'Уроки готовятся')}</li>}
-                </ul>
+    <main className="mx-auto max-w-6xl px-4 pt-6 pb-28 sm:px-6 md:pt-10 md:pb-20">
+      <Crumbs items={[{ href: '/kurstar', label: tr('Курстар', 'Курсы') }, { label: tt(course.title_ky, course.title_ru) }]} />
+      <div className="mt-6 grid gap-10 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <div>
+          <h1 className="font-serif text-[clamp(2.1rem,5vw,3.2rem)] leading-[1.08] font-bold tracking-tight text-balance">{tt(course.title_ky, course.title_ru)}</h1>
+          {tt(course.description_ky, course.description_ru) && (
+            <p className="mt-4 max-w-2xl text-[17px] leading-relaxed text-ink-muted">{tt(course.description_ky, course.description_ru)}</p>
+          )}
+          <dl className="mt-6 grid gap-4 border-y border-line py-4 sm:grid-cols-3">
+            {facts.map(([k, val]) => (
+              <div key={k}>
+                <dt className="text-[12px] font-semibold tracking-wide text-ink-muted uppercase">{k}</dt>
+                <dd className="mt-0.5 text-[15px] font-medium">{val}</dd>
               </div>
-            )
-          })}
-          {modules.length === 0 && <p className="text-ink-muted">{tr('Программа жакында чыгат.', 'Программа скоро появится.')}</p>}
+            ))}
+          </dl>
+
+          {highlights.length > 0 && (
+            <section className="mt-10" aria-labelledby="learn">
+              <h2 id="learn" className="font-serif text-2xl font-bold tracking-tight">
+                {tr('Эмнелерди үйрөнөсүз', 'Что будем изучать')}
+              </h2>
+              <ol className="mt-4 grid">
+                {highlights.map((h, i) => (
+                  <li key={h} className="flex gap-4 border-b border-line py-3 text-[16px]">
+                    <span className="w-6 shrink-0 font-serif font-bold text-accent">{String(i + 1).padStart(2, '0')}</span>
+                    {h}
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
+
+          <section className="mt-10" aria-labelledby="program">
+            <h2 id="program" className="font-serif text-2xl font-bold tracking-tight">
+              {tr('Программа', 'Программа')}
+            </h2>
+            {modules.length === 0 ? (
+              <p className="mt-3 text-ink-muted">{tr('Программа жакында чыгат.', 'Программа скоро появится.')}</p>
+            ) : (
+              <div className="mt-4 grid gap-6">
+                {modules.map((m, i) => {
+                  const tariff = tariffs.find((t) => t.level === m.required_level)
+                  return (
+                    <div key={m.id}>
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <h3 className="font-serif text-lg font-bold">
+                          {i + 1}. {tt(m.title_ky, m.title_ru)}
+                        </h3>
+                        {m.required_level > 1 && tariff && (
+                          <span className="rounded bg-bg-soft px-2 py-0.5 text-[12px] font-semibold text-ink-muted">
+                            «{tt(tariff.title_ky, tariff.title_ru)}» {tr('тарифинде', 'в тарифе')}
+                          </span>
+                        )}
+                      </div>
+                      <ul className="mt-2 grid">
+                        {m.lessons.map((l) => {
+                          const open = canOpen(m, l, level)
+                          const label = (
+                            <>
+                              {!open && <Lock className="shrink-0 text-ink-muted" />}
+                              <span>{tt(l.title_ky, l.title_ru)}</span>
+                              {l.is_free_preview && <span className="rounded bg-accent-soft px-1.5 text-[12px] font-semibold text-accent">{tr('бекер', 'бесплатно')}</span>}
+                              {l.duration_min && <span className="ml-auto text-[13px] text-ink-muted">{l.duration_min} {tr('мүн', 'мин')}</span>}
+                            </>
+                          )
+                          return (
+                            <li key={l.id} className="border-b border-line last:border-0">
+                              {open ? (
+                                <Link href={`/kabinet/${course.id}/${l.id}`} className="flex min-h-11 items-center gap-2 text-[15px] hover:text-accent">
+                                  {label}
+                                </Link>
+                              ) : (
+                                <div className="flex min-h-11 items-center gap-2 text-[15px] text-ink-muted">{label}</div>
+                              )}
+                            </li>
+                          )
+                        })}
+                        {m.lessons.length === 0 && <li className="py-2 text-[14px] text-ink-muted">{tr('Сабактар даярдалып жатат', 'Уроки готовятся')}</li>}
+                      </ul>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </section>
         </div>
-      </section>
+
+        {/* Оң жак: сатып алуу (телефондо — ылдый) */}
+        <aside className="lg:sticky lg:top-24 lg:self-start">
+          {base && (
+            <BuyBox course={course} tariff={base} owned={level >= base.level} compact>
+              {tariffs.length > 1 && (
+                <div className="grid gap-2 border-t border-line pt-4">
+                  {tariffs.slice(1).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      disabled={level >= t.level}
+                      onClick={() => enroll(course.id, t.level)}
+                      className="flex items-center justify-between rounded-md border border-line px-3 py-2.5 text-left text-[14px] hover:border-ink disabled:opacity-50"
+                    >
+                      <span className="font-semibold">{tt(t.title_ky, t.title_ru)}</span>
+                      <span>{som(t.price_som)}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {!session && <p className="text-[13px] text-ink-muted">{tr('Сатып алуу үчүн Google аркылуу кирүү керек.', 'Для покупки нужно войти через Google.')}</p>}
+            </BuyBox>
+          )}
+        </aside>
+      </div>
+
+      {/* Телефон: ылдыйкы панелдин үстүндө жабышчаак сатып алуу тилкеси */}
+      {base && level < base.level && (
+        <div className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-[44] flex items-center justify-between gap-3 border-t border-line bg-bg/95 px-4 py-2.5 backdrop-blur-md lg:hidden">
+          <span className="font-serif text-[20px] font-bold">{som(base.price_som)}</span>
+          <button type="button" onClick={() => enroll(course.id, base.level)} className="inline-flex h-10 items-center rounded-md bg-accent px-[18px] font-semibold text-white">
+            {tr('Сатып алуу', 'Купить')}
+          </button>
+        </div>
+      )}
     </main>
   )
 }

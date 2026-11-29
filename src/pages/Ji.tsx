@@ -25,7 +25,7 @@ export function AbilityCard({ a, compact = false, onOpen }: { a: Ability; compac
       {!compact && <span className="oz-ability-more mt-4 self-start">{tr('Кантип жасайт', 'Как сделать')} →</span>}
     </>
   )
-  const cls = 'flex h-full scroll-mt-28 flex-col rounded-2xl border border-line bg-surface p-5 text-left shadow-[0_10px_30px_-22px_rgba(35,32,27,.5)]'
+  const cls = 'flex h-full scroll-mt-28 flex-col rounded-2xl border border-line bg-surface p-5 text-left'
   // Башкы бетте — жөн карточка (шилтеменин ичинде); бул бетте — басканда попап ачылат
   if (compact || !onOpen) {
     return (
@@ -104,7 +104,7 @@ function AbilityModal({ a, onClose }: { a: Ability; onClose: () => void }) {
           type="button"
           onClick={close}
           aria-label={tr('Жабуу', 'Закрыть')}
-          className="absolute top-4 right-4 grid size-10 place-items-center rounded-full border border-line text-ink-muted transition hover:border-accent/60 hover:text-accent"
+          className="absolute top-4 right-4 grid size-10 place-items-center rounded-md border border-line text-ink-muted transition hover:border-accent/60 hover:text-accent"
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
@@ -140,7 +140,7 @@ function AbilityModal({ a, onClose }: { a: Ability; onClose: () => void }) {
           <Link
             href={`/guides/${g.slug}`}
             onClick={() => (document.documentElement.style.overflow = '')}
-            className="mt-6 inline-flex min-h-11 items-center gap-2 rounded-full border border-line px-5 text-[14px] font-semibold transition hover:border-accent/50 hover:text-accent"
+            className="mt-6 inline-flex min-h-11 items-center gap-2 rounded-md border border-line px-5 text-[14px] font-semibold transition hover:border-accent/50 hover:text-accent"
           >
             {tr('Толук гайд', 'Полный гайд')}: {g.title} →
           </Link>

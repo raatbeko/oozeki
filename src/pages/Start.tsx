@@ -90,7 +90,7 @@ export function Start() {
               href={p.href}
               className="group flex gap-4 rounded-2xl border border-line bg-surface p-4 pr-5 transition-colors hover:border-accent/40 sm:p-5"
             >
-              <span className="relative z-10 grid size-10 shrink-0 place-items-center rounded-full bg-accent font-serif text-lg font-bold text-white sm:size-11">
+              <span className="relative z-10 grid size-10 shrink-0 place-items-center rounded-md bg-accent font-serif text-lg font-bold text-white sm:size-11">
                 {i + 1}
               </span>
               <span className="min-w-0 flex-1">

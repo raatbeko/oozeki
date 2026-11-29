@@ -32,7 +32,7 @@ function NeedLogin() {
     <div className="mt-10 rounded-3xl border border-line bg-surface p-8 text-center">
       <p className="font-serif text-2xl font-bold">{tr('Кабинетке кириңиз', 'Войдите в кабинет')}</p>
       <p className="mt-2 text-ink-muted">{tr('Курстар жана төлөм кабинетте. Google аккаунт менен бир баскыч.', 'Курсы и оплата — в кабинете. Одна кнопка через Google.')}</p>
-      <button type="button" onClick={() => signIn()} className="mt-6 inline-flex min-h-12 items-center gap-2 rounded-full bg-accent px-7 font-semibold text-white">
+      <button type="button" onClick={() => signIn()} className="mt-6 inline-flex min-h-12 items-center gap-2 rounded-md bg-accent px-7 font-semibold text-white">
         <GoogleG /> {tr('Google менен кирүү', 'Войти через Google')}
       </button>
     </div>
@@ -101,11 +101,11 @@ export function KabinetHome() {
           </div>
           <div className="mt-10 flex flex-wrap gap-3">
             {profile?.is_admin && (
-              <Link href={ADMIN_PATH} className="inline-flex min-h-11 items-center rounded-full border border-line bg-surface px-5 font-semibold hover:border-accent/50">
+              <Link href={ADMIN_PATH} className="inline-flex min-h-11 items-center rounded-md border border-line bg-surface px-5 font-semibold hover:border-accent/50">
                 {tr('Админка', 'Админка')}
               </Link>
             )}
-            <button type="button" onClick={() => signOut().then(() => navigate('/'))} className="inline-flex min-h-11 items-center rounded-full border border-line px-5 text-ink-muted hover:text-ink">
+            <button type="button" onClick={() => signOut().then(() => navigate('/'))} className="inline-flex min-h-11 items-center rounded-md border border-line px-5 text-ink-muted hover:text-ink">
               {tr('Чыгуу', 'Выйти')}
             </button>
           </div>
@@ -146,7 +146,8 @@ function PayPanel({ data, level, target, payments, onChanged }: { data: CourseFu
   const tariff = data.tariffs.find((t) => t.level === sel)
   const amount = tariff ? priceFor(data.tariffs, tariff, level) : 0
   const pending = payments.find((p) => p.status === 'pending')
-  const rejected = !pending ? payments.find((p) => p.status === 'rejected') : undefined
+  // Акыркы төлөм четке кагылган болсо гана себебин көрсөтөбүз (алмаштырылган/жокко чыгарылганда — жок)
+  const rejected = !pending && payments[0]?.status === 'rejected' ? payments[0] : undefined
 
   const [msgs, setMsgs] = useState<ChatMsg[]>([])
   const [text, setText] = useState('')
@@ -191,9 +192,9 @@ function PayPanel({ data, level, target, payments, onChanged }: { data: CourseFu
   }
   const patch = (id: number, content: string) => setMsgs((list) => list.map((m) => (m.id === id ? { ...m, content } : m)))
 
-  const send = async (payload: { text?: string; image?: string; force?: boolean }) => {
+  const send = async (payload: { text?: string; image?: string; force?: boolean; action?: 'cancel' }) => {
     // Өз билдирүүсү (жана чектин сүрөтү) дароо чатта көрүнөт
-    if (!payload.force) {
+    if (!payload.force && !payload.action) {
       push({ role: 'user', content: payload.text ?? '📎 Чек', image: payload.image ? `data:image/jpeg;base64,${payload.image}` : null })
     }
     setBusy(true)
@@ -226,13 +227,16 @@ function PayPanel({ data, level, target, payments, onChanged }: { data: CourseFu
               ? tr('Өтө көп билдирүү. Бир аздан кийин жазыңыз.', 'Слишком много сообщений. Напишите чуть позже.')
               : j.error === 'image_too_big' || j.error === 'not_jpeg'
                 ? tr('Бул сүрөттү ача албадым. Чектин скриншотун жибериңиз.', 'Не удалось открыть картинку. Отправьте скриншот чека.')
-                : tr('Жардамчы азыр жооп бере албай жатат. Кийинчерээк кайра жазыңыз.', 'Помощник сейчас не отвечает. Попробуйте позже.'),
+                : j.error === 'not_pending'
+                  ? tr('Чек мурунтан каралып калыптыр. Барак жаңыланат.', 'Чек уже проверен. Страница обновится.')
+                  : tr('Жардамчы азыр жооп бере албай жатат. Кийинчерээк кайра жазыңыз.', 'Помощник сейчас не отвечает. Попробуйте позже.'),
         })
+        if (j.error === 'not_pending') onChanged()
         return
       }
       if (j.reply) push({ role: 'assistant', content: j.reply })
       setConfirm(j.needsConfirm && payload.image ? payload.image : null)
-      if (j.status === 'pending') onChanged()
+      if (j.status === 'pending' || j.status === 'unpaid') onChanged()
     } finally {
       setBusy(false)
     }
@@ -254,7 +258,7 @@ function PayPanel({ data, level, target, payments, onChanged }: { data: CourseFu
           <p className="font-semibold">{tr('Жардамчы', 'Помощник')}</p>
           <p className="text-[13px] text-ink-muted">{tr('Төлөм боюнча суроо бериңиз же чекти жибериңиз', 'Спросите про оплату или отправьте чек')}</p>
         </div>
-        <span className="shrink-0 rounded-full bg-accent/12 px-3 py-1 font-serif text-[17px] font-bold text-accent">{som(amount)}</span>
+        <span className="shrink-0 rounded-md bg-accent/12 px-3 py-1 font-serif text-[17px] font-bold text-accent">{som(amount)}</span>
       </div>
       {options.length > 1 && (
         <div className="flex flex-wrap gap-2 border-b border-line px-5 py-3" role="radiogroup" aria-label={tr('Тариф', 'Тариф')}>
@@ -265,7 +269,7 @@ function PayPanel({ data, level, target, payments, onChanged }: { data: CourseFu
               role="radio"
               aria-checked={sel === t.level}
               onClick={() => setSel(t.level)}
-              className={`min-h-10 rounded-full px-4 text-[14px] font-semibold ${sel === t.level ? 'bg-accent text-white' : 'border border-line bg-bg-soft'}`}
+              className={`min-h-10 rounded-md px-4 text-[14px] font-semibold ${sel === t.level ? 'bg-accent text-white' : 'border border-line bg-bg-soft'}`}
             >
               {tt(t.title_ky, t.title_ru)}
             </button>
@@ -273,12 +277,7 @@ function PayPanel({ data, level, target, payments, onChanged }: { data: CourseFu
         </div>
       )}
       <div className="max-h-[70dvh] min-h-[360px] flex-1 space-y-3 overflow-y-auto p-5" aria-live="polite">
-        {pending ? (
-          <AssistantCard>
-            <p className="font-semibold">⏳ {tr('Чек текшерилүүдө', 'Чек на проверке')}</p>
-            <p className="mt-1 text-ink-muted">{tr('Автор төлөмдү текшерип, курсту ачат. Бул бетти жаап койсоңуз болот.', 'Автор проверит оплату и откроет курс. Эту страницу можно закрыть.')}</p>
-          </AssistantCard>
-        ) : (
+        {(
           <AssistantCard>
             <p>
               {tr(
@@ -329,12 +328,22 @@ function PayPanel({ data, level, target, payments, onChanged }: { data: CourseFu
           {busy && <Bubble role="assistant">…</Bubble>}
           <div ref={endRef} />
         </div>
+        {pending ? (
+          <PendingPanel
+            amount={amount}
+            createdAt={pending.created_at}
+            image={[...msgs].reverse().find((m) => m.role === 'user' && m.image)?.image ?? null}
+            busy={busy}
+            onReplace={() => (setConfirm(null), send({ action: 'cancel' }))}
+          />
+        ) : (
+          <>
         {confirm && !busy && (
           <div className="flex flex-wrap gap-2 px-5 pb-3">
-            <button type="button" onClick={() => send({ image: confirm, force: true })} className="min-h-10 rounded-full bg-accent px-4 text-[14px] font-semibold text-white">
+            <button type="button" onClick={() => send({ image: confirm, force: true })} className="min-h-10 rounded-md bg-accent px-4 text-[14px] font-semibold text-white">
               {tr('Ошентсе да жөнөт', 'Всё равно отправить')}
             </button>
-            <button type="button" onClick={() => fileRef.current?.click()} className="min-h-10 rounded-full border border-line px-4 text-[14px] font-semibold">
+            <button type="button" onClick={() => fileRef.current?.click()} className="min-h-10 rounded-md border border-line px-4 text-[14px] font-semibold">
               {tr('Башка скриншот', 'Другой скриншот')}
             </button>
           </div>
@@ -355,7 +364,7 @@ function PayPanel({ data, level, target, payments, onChanged }: { data: CourseFu
             disabled={busy || !!pending}
             onClick={() => fileRef.current?.click()}
             aria-label={tr('Чек тиркөө', 'Прикрепить чек')}
-            className="grid size-11 shrink-0 place-items-center rounded-full border border-line bg-bg-soft text-lg disabled:opacity-40"
+            className="grid size-11 shrink-0 place-items-center rounded-md border border-line bg-bg-soft text-lg disabled:opacity-40"
           >
             📎
           </button>
@@ -366,11 +375,58 @@ function PayPanel({ data, level, target, payments, onChanged }: { data: CourseFu
             placeholder={tr('Билдирүү…', 'Сообщение…')}
             className="max-h-32 min-h-11 flex-1 resize-none rounded-2xl border border-line bg-bg px-4 py-2.5 text-[15px] outline-none focus:border-accent"
           />
-          <button type="submit" disabled={busy || !text.trim()} className="min-h-11 shrink-0 rounded-full bg-accent px-5 font-semibold text-white disabled:opacity-40">
+          <button type="submit" disabled={busy || !text.trim()} className="min-h-11 shrink-0 rounded-md bg-accent px-5 font-semibold text-white disabled:opacity-40">
             {tr('Жөнөт', 'Отпр.')}
           </button>
         </form>
+          </>
+        )}
     </section>
+  )
+}
+
+/** Чек текшерилип жатканда чат жабык: абалы, чектин сүрөтү жана «Чекти алмаштыруу». */
+function PendingPanel({ amount, createdAt, image, busy, onReplace }: { amount: number; createdAt: string; image: string | null; busy: boolean; onReplace: () => void }) {
+  const tr = useTr()
+  const [sure, setSure] = useState(false)
+  return (
+    <div className="border-t border-line bg-bg-soft/60 p-4">
+      <div className="flex gap-4">
+        {image ? (
+          <a href={image} target="_blank" rel="noopener" className="shrink-0">
+            <img src={image} alt="Чек" className="h-28 w-20 rounded-xl border border-line object-cover" />
+          </a>
+        ) : (
+          <span className="grid h-28 w-20 shrink-0 place-items-center rounded-xl border border-dashed border-line text-2xl">🧾</span>
+        )}
+        <div className="min-w-0">
+          <p className="font-semibold">⏳ {tr('Төлөм чегиңиз текшерилүүдө', 'Ваш платёжный чек на проверке')}</p>
+          <p className="mt-1 text-[14px] text-ink-muted">
+            {som(amount)} · {new Date(createdAt).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
+          </p>
+          <p className="mt-1.5 text-[13.5px] text-ink-muted">
+            {tr('Автор банктан текшерип, курсту ачат. Бул бетти жаап койсоңуз болот — ачылганда ушул жерде көрүнөт.', 'Автор сверит оплату в банке и откроет курс. Страницу можно закрыть — когда откроется, это будет видно здесь.')}
+          </p>
+        </div>
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        {!sure ? (
+          <button type="button" disabled={busy} onClick={() => setSure(true)} className="min-h-10 rounded-md border border-line bg-surface px-4 text-[14px] font-semibold disabled:opacity-40">
+            {tr('Чекти алмаштыруу', 'Заменить чек')}
+          </button>
+        ) : (
+          <>
+            <span className="text-[13.5px]">{tr('Бул чек жокко чыгат, жаңысын жибересиз. Макулсузбу?', 'Этот чек отменится, вы отправите новый. Продолжить?')}</span>
+            <button type="button" disabled={busy} onClick={() => (setSure(false), onReplace())} className="min-h-10 rounded-md bg-accent px-4 text-[14px] font-semibold text-white disabled:opacity-40">
+              {tr('Ооба, алмаштыруу', 'Да, заменить')}
+            </button>
+            <button type="button" onClick={() => setSure(false)} className="min-h-10 rounded-md border border-line px-4 text-[14px]">
+              {tr('Жок', 'Нет')}
+            </button>
+          </>
+        )}
+      </div>
+    </div>
   )
 }
 
@@ -581,7 +637,7 @@ export function LessonPage({ courseId, lessonId }: { courseId: string; lessonId:
         <div className="mt-10 rounded-3xl border border-line bg-surface p-8 text-center">
           <Lock className="mx-auto text-ink-muted" />
           <p className="mt-3 font-semibold">{tr('Бул сабак жабык', 'Этот урок закрыт')}</p>
-          <Link href={`/kurstar/${courseId}`} className="mt-5 inline-flex min-h-11 items-center rounded-full bg-accent px-6 font-semibold text-white">
+          <Link href={`/kurstar/${courseId}`} className="mt-5 inline-flex min-h-11 items-center rounded-md bg-accent px-6 font-semibold text-white">
             {tr('Тарифтерди көрүү', 'Посмотреть тарифы')}
           </Link>
         </div>
@@ -603,7 +659,7 @@ export function LessonPage({ courseId, lessonId }: { courseId: string; lessonId:
             <ul className="mt-8 grid gap-2">
               {content.files.map((f) => (
                 <li key={f.url}>
-                  <a href={f.url} target="_blank" rel="noopener" className="inline-flex min-h-11 items-center gap-2 rounded-full border border-line bg-surface px-5 font-semibold hover:border-accent/50">
+                  <a href={f.url} target="_blank" rel="noopener" className="inline-flex min-h-11 items-center gap-2 rounded-md border border-line bg-surface px-5 font-semibold hover:border-accent/50">
                     📄 {f.name}
                   </a>
                 </li>
@@ -614,14 +670,14 @@ export function LessonPage({ courseId, lessonId }: { courseId: string; lessonId:
       )}
       <nav className="mt-12 flex flex-wrap justify-between gap-3" aria-label={tr('Сабактар', 'Уроки')}>
         {prev ? (
-          <Link href={`/kabinet/${courseId}/${prev.l.id}`} className="inline-flex min-h-11 items-center rounded-full border border-line px-5 font-semibold">
+          <Link href={`/kabinet/${courseId}/${prev.l.id}`} className="inline-flex min-h-11 items-center rounded-md border border-line px-5 font-semibold">
             ← {tt(prev.l.title_ky, prev.l.title_ru)}
           </Link>
         ) : (
           <span />
         )}
         {next && (
-          <Link href={`/kabinet/${courseId}/${next.l.id}`} className="inline-flex min-h-11 items-center rounded-full bg-accent px-5 font-semibold text-white">
+          <Link href={`/kabinet/${courseId}/${next.l.id}`} className="inline-flex min-h-11 items-center rounded-md bg-accent px-5 font-semibold text-white">
             {tt(next.l.title_ky, next.l.title_ru)} →
           </Link>
         )}

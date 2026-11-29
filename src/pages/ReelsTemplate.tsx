@@ -69,7 +69,7 @@ function DownloadButton() {
       href={REELS_TEMPLATE_URL}
       target="_blank"
       rel="noopener"
-      className="inline-flex min-h-12 items-center gap-2 rounded-full bg-accent px-7 text-[16px] font-semibold text-white shadow-[0_8px_20px_-8px_rgba(194,69,47,.6)] transition hover:brightness-110"
+      className="inline-flex min-h-12 items-center gap-2 rounded-md bg-accent px-7 text-[16px] font-semibold text-white transition hover:brightness-110"
     >
       {tr('Бекер жүктөп алуу', 'Скачать бесплатно')}
       <span className="text-[14px] font-normal opacity-85">· 1,2 ГБ</span>
@@ -98,7 +98,7 @@ export function ReelsTemplate() {
           </PageHead>
           <div className="mt-7 flex flex-wrap items-center gap-3">
             <DownloadButton />
-            <a href="#kantip" className="inline-flex min-h-12 items-center rounded-full border border-line bg-surface px-6 font-semibold hover:border-accent/50">
+            <a href="#kantip" className="inline-flex min-h-12 items-center rounded-md border border-line bg-surface px-6 font-semibold hover:border-accent/50">
               {tr('Кантип колдонуу', 'Как пользоваться')}
             </a>
           </div>
@@ -112,7 +112,7 @@ export function ReelsTemplate() {
           controls
           playsInline
           preload="none"
-          className="mx-auto aspect-[9/16] w-full max-w-[300px] rounded-3xl border border-line bg-black object-cover shadow-lg"
+          className="mx-auto aspect-[9/16] w-full max-w-[300px] rounded-3xl border border-line bg-black object-cover"
           aria-label={tr('Reels Template жөнүндө кыска видео', 'Короткое видео о Reels Template')}
         />
       </div>
@@ -168,7 +168,7 @@ export function ReelsTemplate() {
           {flow.map((s, i) => (
             <li key={s.title} className="rounded-2xl border border-line bg-surface p-5 sm:p-6">
               <div className="flex gap-4">
-                <span className="grid size-10 shrink-0 place-items-center rounded-full bg-accent font-serif text-lg font-bold text-white">{i + 1}</span>
+                <span className="grid size-10 shrink-0 place-items-center rounded-md bg-accent font-serif text-lg font-bold text-white">{i + 1}</span>
                 <div>
                   <p className="font-serif text-[20px] font-bold">{s.title}</p>
                   <p className="mt-1 text-[15px] leading-relaxed text-ink-muted">{s.text}</p>
@@ -200,7 +200,7 @@ export function ReelsTemplate() {
         </p>
         <div className="mt-7 flex flex-wrap justify-center gap-3">
           <DownloadButton />
-          <Link href="/guides/claude-montaj" className="inline-flex min-h-12 items-center rounded-full border border-line bg-surface px-6 font-semibold hover:border-accent/50">
+          <Link href="/guides/claude-montaj" className="inline-flex min-h-12 items-center rounded-md border border-line bg-surface px-6 font-semibold hover:border-accent/50">
             {tr('Монтаж гайды', 'Гайд по монтажу')}
           </Link>
         </div>

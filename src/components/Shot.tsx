@@ -18,7 +18,7 @@ export function ShotFigure({ shot, priority = false }: { shot: Shot; priority?: 
   }, [open])
 
   return (
-    <figure className="relative rounded-2xl border border-line bg-surface p-2 shadow-[0_12px_32px_-20px_rgba(35,32,27,.45)]">
+    <figure className="relative rounded-2xl border border-line bg-surface p-2">
       <button
         type="button"
         onClick={() => setOpen(true)}
@@ -44,10 +44,10 @@ export function ShotFigure({ shot, priority = false }: { shot: Shot; priority?: 
           onClick={() => setOpen(false)}
           className="fixed inset-0 z-50 grid place-items-center bg-[#0f0d0b]/85 p-4 backdrop-blur-sm"
         >
-          <img src={shot.src} alt={shot.caption} className="max-h-[88dvh] w-auto max-w-full rounded-lg shadow-2xl" />
+          <img src={shot.src} alt={shot.caption} className="max-h-[88dvh] w-auto max-w-full rounded-lg" />
           <button
             type="button"
-            className="absolute top-3 right-3 grid size-11 place-items-center rounded-full bg-surface text-xl font-bold text-ink"
+            className="absolute top-3 right-3 grid size-11 place-items-center rounded-md bg-surface text-xl font-bold text-ink"
             aria-label={tr('Жабуу', 'Закрыть')}
           >
             ×

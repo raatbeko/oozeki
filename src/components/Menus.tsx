@@ -39,7 +39,7 @@ function useDismiss(open: boolean, close: () => void) {
   return ref
 }
 
-const panel = 'absolute right-0 top-[calc(100%+8px)] z-50 w-72 rounded-2xl border border-line bg-surface p-1.5 shadow-[0_20px_50px_-20px_rgba(0,0,0,.45)]'
+const panel = 'absolute right-0 top-[calc(100%+8px)] z-50 w-72 rounded-2xl border border-line bg-surface p-1.5'
 const row = 'flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-left text-[15px] transition-colors hover:bg-bg-soft'
 
 export function MoreMenu({ active, className }: { active: boolean; className: string }) {
@@ -119,7 +119,7 @@ export function UserMenu() {
         aria-haspopup="menu"
         aria-label={session ? tr('Аккаунт', 'Аккаунт') : tr('Меню', 'Меню')}
         onClick={() => setOpen((v) => !v)}
-        className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-full border border-line bg-bg-soft text-ink-muted transition-colors hover:text-ink"
+        className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-md border border-line bg-bg-soft text-ink-muted transition-colors hover:text-ink"
       >
         {session && avatar ? <img src={avatar} alt="" className="size-full object-cover" referrerPolicy="no-referrer" /> : <UserIcon />}
       </button>
@@ -198,7 +198,7 @@ export function BottomBar({ path }: { path: string }) {
   useEffect(() => setOpen(false), [path])
 
   const tab = (active: boolean) =>
-    `flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[11.5px] font-semibold transition-colors ${active ? 'text-accent' : 'text-ink-muted'}`
+    `-mt-px flex min-h-16 flex-1 flex-col items-center justify-center gap-0.5 border-t-2 text-[11.5px] font-semibold transition-colors ${active ? 'border-accent text-accent' : 'border-transparent text-ink-muted'}`
   const Icon = ({ d }: { d: ReactNode }) => (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
       {d}
@@ -210,7 +210,7 @@ export function BottomBar({ path }: { path: string }) {
       {open && (
         <>
           <div className="fixed inset-0 z-[46] bg-black/40 md:hidden" onClick={() => setOpen(false)} aria-hidden="true" />
-          <div role="menu" className="fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-[47] rounded-t-3xl border-t border-line bg-surface p-3 pb-4 md:hidden">
+          <div role="menu" className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-[47] rounded-t-[12px] border-t border-line bg-surface p-3 pb-4 md:hidden">
             {more.map((n) => (
               <Link
                 key={n.href}

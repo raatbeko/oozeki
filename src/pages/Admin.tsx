@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTitle } from '../router'
 import { authedFetch, useAuth } from '../lib/auth'
 import { som } from '../lib/courses'
@@ -47,7 +47,7 @@ interface PaymentRow {
   receipt_url: string | null
   extracted: Record<string, unknown> | null
   ai_flags: string[]
-  status: 'pending' | 'approved' | 'rejected'
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled'
   reject_reason: string | null
   created_at: string
   profile: Profile | null
@@ -63,6 +63,9 @@ const FLAG: Record<string, string> = {
   user_insisted: '«Ошентсе да жөнөт» басылган',
   recipient_mismatch: 'Алуучу дал келбейт',
   old_date: 'Күнү эски же келечекте',
+  amount_more: 'Сумма күтүлгөндөн көп',
+  currency: 'Валютасы сом эмес окшойт',
+  ai_failed: 'ЖИ чекти окуй алган жок — колго текшер',
 }
 const v = (x: unknown) => (x == null || x === '' ? '—' : typeof x === 'string' || typeof x === 'number' ? String(x) : '—')
 const when = (s: string) => new Date(s).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
@@ -86,9 +89,9 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 function Avatar({ p, size = 36 }: { p: Profile | null; size?: number }) {
   return p?.avatar_url ? (
-    <img src={p.avatar_url} alt="" referrerPolicy="no-referrer" className="shrink-0 rounded-full" style={{ width: size, height: size }} />
+    <img src={p.avatar_url} alt="" referrerPolicy="no-referrer" className="shrink-0 rounded-md" style={{ width: size, height: size }} />
   ) : (
-    <span className="grid shrink-0 place-items-center rounded-full bg-bg-soft text-[13px] font-bold text-ink-muted" style={{ width: size, height: size }}>
+    <span className="grid shrink-0 place-items-center rounded-md bg-bg-soft text-[13px] font-bold text-ink-muted" style={{ width: size, height: size }}>
       {(p?.full_name ?? p?.email ?? '?').slice(0, 1).toUpperCase()}
     </span>
   )
@@ -241,7 +244,7 @@ function DialogHost() {
   const submit = () => close(req.input !== undefined ? val.trim() : true)
   return (
     <div className="fixed inset-0 z-[80] grid place-items-center bg-black/55 p-4 backdrop-blur-sm" onClick={() => close(null)}>
-      <div role="dialog" aria-modal="true" aria-label={req.title} onClick={(e) => e.stopPropagation()} className="w-full max-w-md rounded-2xl border border-line bg-surface p-5 shadow-2xl">
+      <div role="dialog" aria-modal="true" aria-label={req.title} onClick={(e) => e.stopPropagation()} className="w-full max-w-md rounded-2xl border border-line bg-surface p-5">
         <p className="font-serif text-[20px] font-bold">{req.title}</p>
         {req.text && <p className="mt-1.5 text-[14px] text-ink-muted">{req.text}</p>}
         {req.input !== undefined && (
@@ -358,12 +361,12 @@ function PaymentLine({ p }: { p: PaymentRow }) {
         </p>
       </div>
       <span
-        className={`shrink-0 rounded-full px-2.5 py-0.5 text-[12px] font-semibold ${
+        className={`shrink-0 rounded-md px-2.5 py-0.5 text-[12px] font-semibold ${
           p.status === 'approved' ? 'bg-emerald-500/15 text-emerald-500' : p.status === 'rejected' ? 'bg-bg-soft text-ink-muted' : 'bg-accent/15 text-accent'
         }`}
         title={p.reject_reason ?? undefined}
       >
-        {{ pending: 'кезекте', approved: 'бекитилди', rejected: 'четке кагылды' }[p.status]}
+        {{ pending: 'кезекте', approved: 'бекитилди', rejected: 'четке кагылды', cancelled: 'алмаштырылды' }[p.status]}
       </span>
     </Card>
   )
@@ -892,8 +895,8 @@ function ModuleCard({ m, index, total, onSaved, onLesson }: { m: ModuleRow; inde
             <button type="button" onClick={() => onLesson(l)} className="min-w-0 flex-1 truncate text-left text-[14px] font-semibold hover:text-accent">
               {l.title_ky || '(аталышсыз)'}
             </button>
-            {l.is_free_preview && <span className="rounded-full bg-accent/15 px-2 text-[11px] font-semibold text-accent">бекер</span>}
-            {!l.published && <span className="rounded-full bg-bg-soft px-2 text-[11px] text-ink-muted">жашыруун</span>}
+            {l.is_free_preview && <span className="rounded-md bg-accent/15 px-2 text-[11px] font-semibold text-accent">бекер</span>}
+            {!l.published && <span className="rounded-md bg-bg-soft px-2 text-[11px] text-ink-muted">жашыруун</span>}
             {l.content?.video_id ? <span title="Видео бар">🎬</span> : <span title="Видео жок" className="opacity-40">🎬</span>}
             <button type="button" disabled={j === 0} onClick={() => move('lessons', l.id, -1)} className="px-1.5 text-ink-muted hover:text-ink disabled:opacity-30">
               ↑
@@ -907,6 +910,121 @@ function ModuleCard({ m, index, total, onSaved, onLesson }: { m: ModuleRow; inde
       <button type="button" onClick={newLesson} className={`${btnGhost} mt-2 min-h-9 text-[13px]`}>
         + Сабак
       </button>
+    </div>
+  )
+}
+
+/* ── Видеону түз Bunny'ге жүктөө (TUS) ───────────────────
+   1) Сервер Bunny'де бош видео түзүп, ушул бир видеого гана кол тамга берет (API ачкыч серверде калат).
+   2) Файл компьютерден/телефондон түз Bunny'ге агат — биздин серверден өтпөйт, чоң файлдар да болот.
+   3) Интернет үзүлсө — уланат. Жүктөлгөндөн кийин Bunny иштетет; абалын ар 5 секундда текшеребиз. */
+const BUNNY_STATUS: Record<number, string> = {
+  0: 'Күтүүдө',
+  1: 'Жүктөлдү',
+  2: 'Иштетилүүдө',
+  3: 'Сапаттарга бөлүнүүдө',
+  4: 'Даяр ✓',
+  5: 'Ката — кайра жүктөп көр',
+  6: 'Жүктөө бузулду',
+}
+const isGuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)
+
+function VideoUpload({ title, videoId, onVideoId }: { title: string; videoId: string; onVideoId: (id: string, minutes?: number) => void }) {
+  const [pct, setPct] = useState<number | null>(null)
+  const [state, setState] = useState<{ status: number; progress: number } | null>(null)
+  const [err, setErr] = useState('')
+  const uploadRef = useRef<{ abort: () => Promise<void> } | null>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const cb = useRef(onVideoId)
+  cb.current = onVideoId
+
+  // Bunny абалын көзөмөлдөө (даяр болгончо)
+  useEffect(() => {
+    setState(null)
+    if (!isGuid(videoId) || pct !== null) return
+    let stop = false
+    let timer = 0
+    const tick = async () => {
+      try {
+        const s = await apiGet<{ status: number; progress: number; length: number }>(`view=videoStatus&id=${videoId}`)
+        if (stop) return
+        setState(s)
+        if (s.length) cb.current(videoId, Math.max(1, Math.round(s.length / 60)))
+        if (s.status < 4) timer = window.setTimeout(tick, 5000)
+      } catch {
+        if (!stop) setState(null)
+      }
+    }
+    tick()
+    return () => {
+      stop = true
+      window.clearTimeout(timer)
+    }
+  }, [videoId, pct])
+
+  const start = async (file: File | undefined) => {
+    if (!file) return
+    setErr('')
+    const j = (await apiPost({ action: 'video.create', title })) as { ok?: boolean; videoId?: string; libraryId?: string; expire?: number; signature?: string }
+    if (!j.ok || !j.videoId) return
+    const { Upload } = await import('tus-js-client')
+    setPct(0)
+    const id = j.videoId
+    const up = new Upload(file, {
+      endpoint: 'https://video.bunnycdn.com/tusupload',
+      retryDelays: [0, 3000, 5000, 10000, 20000, 60000],
+      headers: {
+        AuthorizationSignature: j.signature!,
+        AuthorizationExpire: String(j.expire),
+        VideoId: id,
+        LibraryId: String(j.libraryId),
+      },
+      metadata: { filetype: file.type || 'video/mp4', title },
+      onProgress: (sent, total) => setPct(Math.floor((sent / total) * 100)),
+      onError: (e) => {
+        setPct(null)
+        setErr(`Жүктөө бузулду: ${String((e as Error).message ?? e).slice(0, 120)}`)
+      },
+      onSuccess: () => {
+        setPct(null)
+        cb.current(id)
+      },
+    })
+    uploadRef.current = up
+    up.start()
+  }
+
+  return (
+    <div className="mt-2 rounded-xl border border-dashed border-line p-3">
+      <input ref={fileRef} type="file" accept="video/*" className="hidden" onChange={(e) => start(e.target.files?.[0]).finally(() => (e.target.value = ''))} />
+      {pct !== null ? (
+        <div>
+          <div className="flex items-center justify-between text-[13px]">
+            <span className="font-semibold">Жүктөлүүдө… {pct}%</span>
+            <button type="button" onClick={() => (uploadRef.current?.abort(), setPct(null))} className="text-ink-muted hover:text-ink">
+              Токтотуу
+            </button>
+          </div>
+          <div className="mt-2 h-2 overflow-hidden rounded-md bg-bg-soft">
+            <div className="h-full rounded-md bg-accent transition-[width]" style={{ width: `${pct}%` }} />
+          </div>
+          <p className="mt-1.5 text-[12px] text-ink-muted">Бул бетти жаппа. Интернет үзүлсө — өзү уланат.</p>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-3">
+          <button type="button" onClick={() => fileRef.current?.click()} className={btnGhost}>
+            ⬆ {videoId ? 'Башка видео жүктөө' : 'Видео жүктөө'}
+          </button>
+          {state && (
+            <span className={`text-[13px] font-semibold ${state.status === 4 ? 'text-emerald-500' : state.status >= 5 ? 'text-red-500' : 'text-ink-muted'}`}>
+              {BUNNY_STATUS[state.status] ?? `Абалы: ${state.status}`}
+              {state.status >= 2 && state.status < 4 && state.progress ? ` · ${state.progress}%` : ''}
+            </span>
+          )}
+          {err && <span className="text-[13px] text-red-500">{err}</span>}
+        </div>
+      )}
+      <p className="mt-2 text-[12px] text-ink-muted">Жүктөлгөндөн кийин «Сактоо» бас — видео сабакка бекитилет.</p>
     </div>
   )
 }
@@ -963,20 +1081,29 @@ function LessonEditor({ lesson, onClose }: { lesson: LessonRow; onClose: (change
         <Field label="Название (RU)">
           <input className={input} value={f.title_ru} onChange={(e) => set('title_ru', e.target.value)} />
         </Field>
-        <Field label="Видео">
-          <div className="flex gap-2">
-            <select className={`${input} w-32`} value={f.video_provider} onChange={(e) => set('video_provider', e.target.value)}>
-              <option value="bunny">Bunny</option>
-              <option value="youtube">YouTube</option>
-            </select>
-            <input
-              className={input}
-              placeholder={f.video_provider === 'bunny' ? 'Video ID (Bunny → видео → ID)' : 'YouTube ID (v= кийинки бөлүгү)'}
-              value={f.video_id}
-              onChange={(e) => set('video_id', e.target.value)}
+        <div>
+          <Field label="Видео">
+            <div className="flex gap-2">
+              <select className={`${input} w-32`} value={f.video_provider} onChange={(e) => set('video_provider', e.target.value)}>
+                <option value="bunny">Bunny</option>
+                <option value="youtube">YouTube</option>
+              </select>
+              <input
+                className={input}
+                placeholder={f.video_provider === 'bunny' ? 'Video ID — же төмөнкү баскыч менен жүктө' : 'YouTube ID (v= кийинки бөлүгү)'}
+                value={f.video_id}
+                onChange={(e) => set('video_id', e.target.value)}
+              />
+            </div>
+          </Field>
+          {f.video_provider === 'bunny' && (
+            <VideoUpload
+              title={f.title_ky || 'oozeki'}
+              videoId={f.video_id}
+              onVideoId={(id, minutes) => setF((x) => ({ ...x, video_id: id, duration_min: x.duration_min || (minutes ?? '') }))}
             />
-          </div>
-        </Field>
+          )}
+        </div>
         <div className="flex flex-wrap items-end gap-4">
           <Field label="Узактыгы, мүн">
             <input className={`${input} w-24`} type="number" min={0} value={f.duration_min} onChange={(e) => set('duration_min', e.target.value)} />
@@ -1089,7 +1216,7 @@ export function Admin() {
               <span className="text-[18px] md:text-[16px]">{t.icon}</span>
               {t.label}
               {t.id === 'payments' && (stats?.pending ?? 0) > 0 && (
-                <span className="rounded-full bg-accent px-1.5 text-[11px] leading-[18px] text-white md:ml-auto">{stats?.pending}</span>
+                <span className="rounded-md bg-accent px-1.5 text-[11px] leading-[18px] text-white md:ml-auto">{stats?.pending}</span>
               )}
             </button>
           ))}

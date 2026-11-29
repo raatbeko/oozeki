@@ -49,13 +49,13 @@ export function Home() {
         <div className="mt-8 flex flex-wrap justify-center gap-3">
           <Link
             href="/start"
-            className="inline-flex min-h-12 items-center rounded-full bg-accent px-7 text-[16px] font-semibold text-white shadow-[0_8px_20px_-8px_rgba(194,69,47,.6)] transition hover:brightness-110"
+            className="inline-flex min-h-12 items-center rounded-md bg-accent px-7 text-[16px] font-semibold text-white transition hover:brightness-110"
           >
             {tr('Баштоо', 'Начать')}
           </Link>
           <Link
             href="/ji"
-            className="inline-flex min-h-12 items-center rounded-full border border-line bg-surface px-7 text-[16px] font-semibold transition-colors hover:border-accent/50"
+            className="inline-flex min-h-12 items-center rounded-md border border-line bg-surface px-7 text-[16px] font-semibold transition-colors hover:border-accent/50"
           >
             {tr('ЖИ эмне кыла алат?', 'Что умеет ИИ?')}
           </Link>

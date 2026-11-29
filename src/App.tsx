@@ -26,7 +26,7 @@ function NotFound() {
     <main className="mx-auto grid max-w-xl place-items-center px-4 py-32 text-center">
       <p className="font-serif text-7xl font-bold text-accent">404</p>
       <p className="mt-4 text-lg">{tr('Мындай бет жок экен.', 'Такой страницы нет.')}</p>
-      <Link href="/" className="mt-6 inline-flex min-h-12 items-center rounded-full bg-accent px-6 font-semibold text-white">
+      <Link href="/" className="mt-6 inline-flex min-h-12 items-center rounded-md bg-accent px-6 font-semibold text-white">
         {tr('Башкы бетке', 'На главную')}
       </Link>
     </main>
@@ -79,7 +79,7 @@ export default function App() {
         <Route path={path} />
       </div>
       <Footer />
-      <div className="h-[calc(3.5rem+env(safe-area-inset-bottom))] md:hidden" aria-hidden="true" />
+      <div className="h-[calc(4rem+env(safe-area-inset-bottom))] md:hidden" aria-hidden="true" />
       <BottomBar path={path} />
       {path === '/' && <ChatWidget />}
     </>

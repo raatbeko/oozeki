@@ -11,7 +11,7 @@ export function NotifyButton({ className = '' }: { className?: string }) {
       href={site.instagram}
       target="_blank"
       rel="noopener"
-      className={`inline-flex min-h-12 items-center gap-2.5 rounded-full bg-accent px-6 font-semibold text-white transition hover:brightness-110 ${className}`}
+      className={`inline-flex min-h-12 items-center gap-2.5 rounded-md bg-accent px-6 font-semibold text-white transition hover:brightness-110 ${className}`}
     >
       <InstagramIcon />
       {tr("Instagram'га катталып кой", 'Подпишись в Instagram')}
@@ -34,10 +34,10 @@ export function SoonSection({ limit }: { limit?: number }) {
               <div className="oz-soon-thumb">{s.cover && <img src={s.cover} alt="" loading="lazy" decoding="async" />}</div>
               <div className="min-w-0">
                 <div className="mb-2 flex flex-wrap items-center gap-1.5">
-                  <span className="rounded-full px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-white" style={{ background: t.color }}>
+                  <span className="rounded-md px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-white" style={{ background: t.color }}>
                     {t.label}
                   </span>
-                  <span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-accent">{tr('жакында', 'скоро')}</span>
+                  <span className="rounded-md bg-accent-soft px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-accent">{tr('жакында', 'скоро')}</span>
                 </div>
                 <h3 className="font-serif text-[17px] leading-snug font-bold">{s.title}</h3>
                 <p className="mt-1.5 line-clamp-3 text-[14px] leading-normal text-ink-muted">{s.text}</p>

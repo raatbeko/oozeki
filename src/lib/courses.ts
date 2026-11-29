@@ -49,7 +49,7 @@ export interface Payment {
   course_id: string
   tariff_id: string
   amount_expected: number
-  status: 'pending' | 'approved' | 'rejected'
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled'
   reject_reason: string | null
   created_at: string
 }
