@@ -5,6 +5,8 @@ import { InstagramIcon, TelegramIcon, WhatsAppIcon } from './Logos'
 import { Tunduk } from './Tunduk'
 import { useLang, useTr } from '../i18n'
 import { MoreMenu, UserMenu, useMoreNav } from './Menus'
+import { useAuth } from '../lib/auth'
+import { ADMIN_PATH } from '../lib/paths'
 
 export function useNav() {
   const tr = useTr()
@@ -46,6 +48,7 @@ const pill = (active: boolean) =>
 
 export function Header({ path }: { path: string }) {
   const tr = useTr()
+  const { profile } = useAuth()
   const isActive = (href: string) => path === href || path.startsWith(href + '/')
   const main = [
     { href: '/guides', label: tr('Гайддар', 'Гайды') },
@@ -75,6 +78,19 @@ export function Header({ path }: { path: string }) {
           <MoreMenu active={moreActive} className={`${pill(moreActive)} cursor-pointer`} />
         </nav>
         <div className="ml-auto flex items-center gap-2 md:ml-2">
+          {profile?.is_admin && (
+            <Link
+              href={ADMIN_PATH}
+              aria-current={path === ADMIN_PATH ? 'page' : undefined}
+              title="Башкаруу панели"
+              className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full border border-accent/50 bg-accent/10 px-3 text-[13px] font-semibold text-accent transition hover:bg-accent/20"
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M4 5h7v7H4zM13 5h7v4h-7zM13 11h7v8h-7zM4 14h7v5H4z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+              </svg>
+              <span className="hidden sm:inline">Башкаруу</span>
+            </Link>
+          )}
           <LangSwitch />
           <UserMenu />
         </div>
