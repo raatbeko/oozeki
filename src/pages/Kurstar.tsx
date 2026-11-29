@@ -66,7 +66,6 @@ function CourseCard({ course, tariff }: { course: Course; tariff: Tariff | null 
         )}
         <p className="text-[13px] font-semibold tracking-[0.18em] text-accent uppercase">{tr('Негизги курс', 'Основной курс')}</p>
         <h2 className="mt-2 font-serif text-[clamp(1.9rem,5vw,2.8rem)] leading-tight font-bold tracking-tight">{tt(course.title_ky, course.title_ru)}</h2>
-        <p className="mt-3 max-w-2xl text-[17px] leading-relaxed text-ink-muted">{tt(course.description_ky, course.description_ru)}</p>
 
         {highlights.length > 0 && (
           <>
@@ -82,19 +81,19 @@ function CourseCard({ course, tariff }: { course: Course; tariff: Tariff | null 
           </>
         )}
 
-        <div className="mt-10 flex flex-col gap-5 border-t border-line pt-8 sm:flex-row sm:items-end sm:justify-between">
+        <div className="mt-6 flex flex-col gap-4 border-t border-line pt-5 sm:mt-10 sm:flex-row sm:items-end sm:justify-between sm:pt-8">
           {tariff && <Price t={tariff} />}
-          <div className="flex flex-wrap gap-3">
+          <div className="grid gap-2.5 sm:flex sm:flex-wrap sm:gap-3">
             {tariff && (
               <button
                 type="button"
                 onClick={() => enroll(course.id, tariff.level)}
-                className="inline-flex min-h-13 items-center rounded-full bg-accent px-8 text-[17px] font-semibold text-white shadow-[0_8px_20px_-8px_rgba(194,69,47,.6)] transition hover:brightness-110"
+                className="inline-flex min-h-13 items-center justify-center rounded-full bg-accent px-8 text-[17px] font-semibold text-white shadow-[0_8px_20px_-8px_rgba(194,69,47,.6)] transition hover:brightness-110"
               >
                 {tr('Курсту сатып алуу', 'Купить курс')}
               </button>
             )}
-            <Link href={`/kurstar/${course.id}`} className="inline-flex min-h-13 items-center rounded-full border border-line px-6 font-semibold hover:border-accent/50">
+            <Link href={`/kurstar/${course.id}`} className="inline-flex min-h-12 items-center justify-center rounded-full border border-line px-6 font-semibold hover:border-accent/50">
               {tr('Толук программа', 'Вся программа')}
             </Link>
           </div>
@@ -113,15 +112,18 @@ export function CoursesList() {
   }, [])
   return (
     <main className="mx-auto max-w-5xl px-4 pt-6 pb-20 sm:px-6 md:pt-10">
-      <PageHead kicker={tr('Окуу', 'Обучение')} title={tr('Курстар', 'Курсы')}>
-        <p>{tr('Кадам-кадам видео сабактар, тапшырмалар жана жабык топ.', 'Пошаговые видеоуроки, задания и закрытая группа.')}</p>
-      </PageHead>
+      <div className="hidden sm:block">
+        <PageHead kicker={tr('Окуу', 'Обучение')} title={tr('Курстар', 'Курсы')}>
+          <p>{tr('Кадам-кадам видео сабактар, тапшырмалар жана жабык топ.', 'Пошаговые видеоуроки, задания и закрытая группа.')}</p>
+        </PageHead>
+      </div>
+      <h1 className="sr-only sm:hidden">{tr('Курстар', 'Курсы')}</h1>
       {items === null ? (
         <p className="mt-10 text-ink-muted">…</p>
       ) : !supabase || items.length === 0 ? (
         <Soon />
       ) : (
-        <div className="mt-10 grid gap-8">
+        <div className="grid gap-8 sm:mt-10">
           {items.map(({ course, tariff }) => (
             <CourseCard key={course.id} course={course} tariff={tariff} />
           ))}

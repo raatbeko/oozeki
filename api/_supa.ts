@@ -32,13 +32,17 @@ export function bearer(request: Request): string | null {
   return h.startsWith('Bearer ') ? h.slice(7) : null
 }
 
-/** Токенди Supabase аркылуу текшерет. Жалган токен → null. */
-export async function getUser(request: Request): Promise<{ user: User; token: string } | null> {
+/**
+ * Токенди текшерет. getClaims кол тамганы жергиликтүү текшерет (ачкычтар кэштелет — тармак суроосу жок);
+ * долбоор эски HS256 ачкычта болсо, Supabase өзү getUser'ге (сервер аркылуу) өтөт. Жалган токен → null.
+ */
+export async function getUser(request: Request): Promise<{ user: Pick<User, 'id' | 'email'>; token: string } | null> {
   const token = bearer(request)
   if (!token) return null
-  const { data, error } = await adminClient().auth.getUser(token)
-  if (error || !data.user) return null
-  return { user: data.user, token }
+  const { data, error } = await adminClient().auth.getClaims(token)
+  const sub = data?.claims?.sub
+  if (error || !sub) return null
+  return { user: { id: sub, email: (data.claims.email as string | undefined) ?? undefined }, token }
 }
 
 export async function isAdmin(userId: string): Promise<boolean> {

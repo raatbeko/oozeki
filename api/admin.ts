@@ -1,6 +1,8 @@
-// Админка: GET /api/admin — төлөмдөр тизмеси; POST /api/admin — бекитүү же четке кагуу.
-// Ар бир суроодо колдонуучунун is_admin белгиси серверде текшерилет.
+// Башкаруу панели: GET /api/admin?view=… жана POST /api/admin { action, … }.
+// Ар бир суроодо колдонуучунун is_admin белгиси серверде текшерилет. Браузер базага түз жаза албайт.
 import { adminClient, badOrigin, getUser, isAdmin, json } from './_supa.js'
+
+type DB = ReturnType<typeof adminClient>
 
 async function guard(request: Request) {
   if (badOrigin(request)) return { error: json(403, { error: 'forbidden' }) }
@@ -15,49 +17,207 @@ async function guard(request: Request) {
   return { uid: auth.user.id }
 }
 
+/* ── жардамчы функциялар ─────────────────────────────── */
+const str = (v: unknown, max = 200) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
+const optStr = (v: unknown, max = 200) => str(v, max) || null
+const int = (v: unknown, min = 0, max = 1_000_000) => {
+  const n = Math.round(Number(v))
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : min
+}
+const bool = (v: unknown) => v === true
+const strArr = (v: unknown, max = 200) => (Array.isArray(v) ? v.map((x) => str(x, max)).filter(Boolean).slice(0, 30) : [])
+const isUuid = (v: unknown) => typeof v === 'string' && /^[0-9a-f-]{36}$/i.test(v)
+
+async function profilesById(db: DB, ids: string[]) {
+  if (!ids.length) return []
+  const { data } = await db.from('profiles').select('id,email,full_name,avatar_url,created_at').in('id', ids)
+  return data ?? []
+}
+
+/* ── GET ─────────────────────────────────────────────── */
 export async function GET(request: Request): Promise<Response> {
   const g = await guard(request)
   if (g.error) return g.error
   const db = adminClient()
-  const filter = new URL(request.url).searchParams.get('status') ?? 'pending'
-  let q = db
-    .from('payments')
-    .select('id,user_id,course_id,tariff_id,amount_expected,receipt_path,extracted,ai_flags,txn_id,status,reject_reason,created_at,reviewed_at')
-    .order('created_at', { ascending: false })
-    .limit(100)
-  if (filter !== 'all') q = q.eq('status', filter)
-  const { data: payments, error } = await q
-  if (error) return json(500, { error: 'db' })
+  const q = new URL(request.url).searchParams
+  const view = q.get('view') ?? 'payments'
+  const PAGE = 20
+  const page = Math.max(0, Math.min(500, Number(q.get('page')) || 0))
+  const from = page * PAGE
+  const signMany = async (paths: string[], ttl: number) => {
+    if (!paths.length) return new Map<string, string>()
+    const { data } = await db.storage.from('receipts').createSignedUrls(paths, ttl)
+    return new Map((data ?? []).filter((s) => s.path && s.signedUrl).map((s) => [s.path as string, s.signedUrl]))
+  }
 
-  const userIds = [...new Set((payments ?? []).map((p) => p.user_id))]
-  const tariffIds = [...new Set((payments ?? []).map((p) => p.tariff_id))]
-  const [{ data: profiles }, { data: tariffs }] = await Promise.all([
-    userIds.length ? db.from('profiles').select('id,email,full_name,avatar_url').in('id', userIds) : Promise.resolve({ data: [] }),
-    tariffIds.length ? db.from('tariffs').select('id,title_ky,level,price_som').in('id', tariffIds) : Promise.resolve({ data: [] }),
-  ])
+  if (view === 'stats') {
+    const monthStart = new Date()
+    monthStart.setDate(1)
+    monthStart.setHours(0, 0, 0, 0)
+    const weekAgo = new Date(Date.now() - 7 * 86400_000).toISOString()
+    const [pending, students, approved, newUsers] = await Promise.all([
+      db.from('payments').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
+      db.from('enrollments').select('user_id', { count: 'exact', head: true }),
+      db.from('payments').select('amount_expected').eq('status', 'approved').gte('reviewed_at', monthStart.toISOString()),
+      db.from('profiles').select('id', { count: 'exact', head: true }).gte('created_at', weekAgo),
+    ])
+    return json(200, {
+      pending: pending.count ?? 0,
+      students: students.count ?? 0,
+      revenueMonth: (approved.data ?? []).reduce((s, p) => s + (p.amount_expected ?? 0), 0),
+      newUsersWeek: newUsers.count ?? 0,
+    })
+  }
 
-  const rows = await Promise.all(
-    (payments ?? []).map(async (p) => {
-      let receipt_url: string | null = null
-      if (p.receipt_path) {
-        const s = await db.storage.from('receipts').createSignedUrl(p.receipt_path, 60 * 15)
-        receipt_url = s.data?.signedUrl ?? null
-      }
-      return {
-        ...p,
-        receipt_url,
-        profile: (profiles ?? []).find((x) => x.id === p.user_id) ?? null,
-        tariff: (tariffs ?? []).find((x) => x.id === p.tariff_id) ?? null,
-      }
-    }),
-  )
-  return json(200, { payments: rows })
+  if (view === 'payments') {
+    const status = q.get('status') ?? 'pending'
+    let sel = db
+      .from('payments')
+      .select('id,user_id,course_id,tariff_id,amount_expected,receipt_path,extracted,ai_flags,txn_id,status,reject_reason,created_at,reviewed_at')
+      .order('created_at', { ascending: status === 'pending' })
+      .range(from, from + PAGE) // бир ашык — кийинки барак барбы
+    if (status !== 'all') sel = sel.eq('status', status)
+    const { data: payments, error } = await sel
+    if (error) return json(500, { error: 'db' })
+    const tariffIds = [...new Set((payments ?? []).map((p) => p.tariff_id))]
+    const [profiles, { data: tariffs }] = await Promise.all([
+      profilesById(db, [...new Set((payments ?? []).map((p) => p.user_id))]),
+      tariffIds.length ? db.from('tariffs').select('id,title_ky,level,price_som').in('id', tariffIds) : Promise.resolve({ data: [] }),
+    ])
+    const list = (payments ?? []).slice(0, PAGE)
+    const urls = await signMany(list.map((p) => p.receipt_path).filter((x): x is string => !!x), 60 * 15)
+    const rows = list.map((p) => ({
+      ...p,
+      receipt_url: p.receipt_path ? (urls.get(p.receipt_path) ?? null) : null,
+      profile: profiles.find((x) => x.id === p.user_id) ?? null,
+      tariff: (tariffs ?? []).find((x) => x.id === p.tariff_id) ?? null,
+    }))
+    return json(200, { payments: rows, hasMore: (payments ?? []).length > PAGE })
+  }
+
+  if (view === 'students') {
+    let sel = db.from('enrollments').select('user_id,course_id,level,granted_at,payment_id').order('granted_at', { ascending: false })
+    const search = str(q.get('q'), 80).replace(/[%,()]/g, '')
+    if (search) {
+      const { data: found } = await db.from('profiles').select('id').or(`email.ilike.%${search}%,full_name.ilike.%${search}%`).limit(200)
+      const ids = (found ?? []).map((x) => x.id as string)
+      if (!ids.length) return json(200, { students: [], hasMore: false })
+      sel = sel.in('user_id', ids)
+    }
+    const { data: enr } = await sel.range(from, from + PAGE)
+    const list = (enr ?? []).slice(0, PAGE)
+    const profiles = await profilesById(db, [...new Set(list.map((e) => e.user_id))])
+    return json(200, { students: list.map((e) => ({ ...e, profile: profiles.find((p) => p.id === e.user_id) ?? null })), hasMore: (enr ?? []).length > PAGE })
+  }
+
+  if (view === 'chats') {
+    const { data: msgs } = await db.from('chat_messages').select('user_id,course_id,role,content,created_at').order('created_at', { ascending: false }).limit(1000)
+    const seen = new Map<string, { user_id: string; course_id: string; last: string; at: string; count: number }>()
+    for (const m of msgs ?? []) {
+      const k = `${m.user_id}|${m.course_id}`
+      const cur = seen.get(k)
+      if (cur) cur.count++
+      else seen.set(k, { user_id: m.user_id, course_id: m.course_id, last: m.content.slice(0, 140), at: m.created_at, count: 1 })
+    }
+    const all = [...seen.values()]
+    const threads = all.slice(from, from + PAGE)
+    const profiles = await profilesById(db, [...new Set(threads.map((t) => t.user_id))])
+    return json(200, { threads: threads.map((t) => ({ ...t, profile: profiles.find((p) => p.id === t.user_id) ?? null })), hasMore: all.length > from + PAGE })
+  }
+
+  if (view === 'chat') {
+    const user = q.get('user') ?? ''
+    if (!isUuid(user)) return json(400, { error: 'bad_user' })
+    const { data } = await db
+      .from('chat_messages')
+      .select('id,role,content,attachment_path,created_at')
+      .eq('user_id', user)
+      .eq('course_id', q.get('course') ?? '')
+      .order('created_at')
+      .limit(300)
+    const map = await signMany((data ?? []).map((m) => m.attachment_path).filter((x): x is string => !!x), 900)
+    return json(200, { messages: (data ?? []).map((m) => ({ ...m, image: m.attachment_path ? (map.get(m.attachment_path) ?? null) : null })) })
+  }
+
+  if (view === 'courses') {
+    const { data } = await db.from('courses').select('id,title_ky,title_ru,published,sort').order('sort')
+    return json(200, { courses: data ?? [] })
+  }
+
+  if (view === 'course') {
+    const id = q.get('id') ?? ''
+    const [c, t, m] = await Promise.all([
+      db.from('courses').select('*').eq('id', id).maybeSingle(),
+      db.from('tariffs').select('*').eq('course_id', id).order('level'),
+      db.from('modules').select('*, lessons(*, lesson_content(*))').eq('course_id', id).order('sort'),
+    ])
+    if (!c.data) return json(404, { error: 'no_course' })
+    const modules = (m.data ?? []).map((mod) => ({
+      ...mod,
+      lessons: [...(mod.lessons ?? [])]
+        .sort((a, b) => a.sort - b.sort)
+        .map((l) => ({ ...l, content: Array.isArray(l.lesson_content) ? (l.lesson_content[0] ?? null) : (l.lesson_content ?? null), lesson_content: undefined })),
+    }))
+    return json(200, { course: c.data, tariffs: t.data ?? [], modules })
+  }
+
+  return json(400, { error: 'bad_view' })
 }
 
-interface Body {
-  paymentId?: string
-  action?: 'approve' | 'reject'
-  reason?: string
+/* ── POST ────────────────────────────────────────────── */
+type Body = Record<string, unknown> & { action?: string }
+
+async function decidePayment(db: DB, uid: string, body: Body) {
+  const action = body.decision
+  if (action !== 'approve' && action !== 'reject') return json(400, { error: 'bad_action' })
+  const now = new Date().toISOString()
+  const reason = action === 'reject' ? str(body.reason, 300).replace(/\s+/g, ' ') || null : null
+  // Абалын атомардуу алмаштырабыз: «pending» болсо гана.
+  const { data: rows, error } = await db
+    .from('payments')
+    .update({ status: action === 'approve' ? 'approved' : 'rejected', reject_reason: reason, reviewed_by: uid, reviewed_at: now })
+    .eq('id', str(body.paymentId, 40))
+    .eq('status', 'pending')
+    .select('id,user_id,course_id,tariff_id')
+  if (error) return json(500, { error: 'db' })
+  const p = rows?.[0]
+  if (!p) return json(409, { error: 'already_reviewed_or_missing' })
+
+  if (action === 'approve') {
+    const { data: tariff } = await db.from('tariffs').select('level').eq('id', p.tariff_id).single()
+    const { data: enr } = await db.from('enrollments').select('level').eq('user_id', p.user_id).eq('course_id', p.course_id).maybeSingle()
+    const level = Math.max(enr?.level ?? 0, tariff?.level ?? 1)
+    const up = await db.from('enrollments').upsert({ user_id: p.user_id, course_id: p.course_id, level, payment_id: p.id, granted_by: uid, granted_at: now })
+    if (up.error) {
+      await db.from('payments').update({ status: 'pending', reviewed_by: null, reviewed_at: null }).eq('id', p.id)
+      return json(500, { error: 'enroll_failed' })
+    }
+  }
+  await db.from('chat_messages').insert({
+    user_id: p.user_id,
+    course_id: p.course_id,
+    role: 'assistant',
+    content:
+      action === 'approve'
+        ? '🎉 Төлөм ырасталды — курс ачылды! / Оплата подтверждена — курс открыт!'
+        : `Чек кабыл алынган жок / Чек не принят${reason ? `: ${reason}` : '.'} Суроо болсо — ушул жерге жазыңыз.`,
+  })
+  return json(200, { ok: true })
+}
+
+async function moveSort(db: DB, table: 'modules' | 'lessons', id: string, dir: number) {
+  const parentKey = table === 'modules' ? 'course_id' : 'module_id'
+  const { data: row } = await db.from(table).select(`id,sort,${parentKey}`).eq('id', id).maybeSingle()
+  if (!row) return json(404, { error: 'not_found' })
+  const parent = (row as Record<string, unknown>)[parentKey] as string
+  const { data: siblings } = await db.from(table).select('id,sort').eq(parentKey, parent).order('sort').order('id')
+  const list = (siblings ?? []).map((s, i) => ({ id: s.id as string, sort: i }))
+  const i = list.findIndex((s) => s.id === id)
+  const j = i + (dir < 0 ? -1 : 1)
+  if (i < 0 || j < 0 || j >= list.length) return json(200, { ok: true })
+  ;[list[i], list[j]] = [list[j], list[i]]
+  await Promise.all(list.map((s, k) => db.from(table).update({ sort: k }).eq('id', s.id)))
+  return json(200, { ok: true })
 }
 
 export async function POST(request: Request): Promise<Response> {
@@ -70,52 +230,127 @@ export async function POST(request: Request): Promise<Response> {
   } catch {
     return json(400, { error: 'bad_json' })
   }
-  if (body.action !== 'approve' && body.action !== 'reject') return json(400, { error: 'bad_action' })
-  const now = new Date().toISOString()
-  const reason = body.action === 'reject' ? (body.reason ?? '').replace(/\s+/g, ' ').trim().slice(0, 300) || null : null
+  const done = (error: { message?: string; code?: string } | null, extra: Record<string, unknown> = {}) =>
+    error ? json(error.code === '23503' ? 409 : 500, { error: error.code === '23503' ? 'in_use' : 'db' }) : json(200, { ok: true, ...extra })
 
-  // Абалын атомардуу алмаштырабыз: «pending» болсо гана. Эки баскыч катар басылса — экинчиси 409.
-  const { data: rows, error: upErr } = await db
-    .from('payments')
-    .update({
-      status: body.action === 'approve' ? 'approved' : 'rejected',
-      reject_reason: reason,
-      reviewed_by: g.uid,
-      reviewed_at: now,
-    })
-    .eq('id', body.paymentId ?? '')
-    .eq('status', 'pending')
-    .select('id,user_id,course_id,tariff_id')
-  if (upErr) return json(500, { error: 'db' })
-  const p = rows?.[0]
-  if (!p) return json(409, { error: 'already_reviewed_or_missing' })
+  switch (body.action) {
+    case 'payment':
+      return decidePayment(db, g.uid!, body)
 
-  if (body.action === 'approve') {
-    const { data: tariff } = await db.from('tariffs').select('level').eq('id', p.tariff_id).single()
-    const { data: enr } = await db.from('enrollments').select('level').eq('user_id', p.user_id).eq('course_id', p.course_id).maybeSingle()
-    const level = Math.max(enr?.level ?? 0, tariff?.level ?? 1)
-    const up = await db
-      .from('enrollments')
-      .upsert({ user_id: p.user_id, course_id: p.course_id, level, payment_id: p.id, granted_by: g.uid, granted_at: now })
-    if (up.error) {
-      // Доступ берилбеди — төлөмдү кайра «pending» кылабыз, админ кайра басат
-      await db.from('payments').update({ status: 'pending', reviewed_by: null, reviewed_at: null }).eq('id', p.id)
-      return json(500, { error: 'enroll_failed' })
+    /* окуучулар */
+    case 'grant': {
+      const email = str(body.email, 200).toLowerCase()
+      const courseId = str(body.courseId, 60)
+      const { data: prof } = await db.from('profiles').select('id').eq('email', email).maybeSingle()
+      if (!prof) return json(404, { error: 'no_user' }) // адам адегенде сайтка Google менен бир жолу кириши керек
+      const { error } = await db
+        .from('enrollments')
+        .upsert({ user_id: prof.id, course_id: courseId, level: int(body.level, 1, 9), granted_by: g.uid, granted_at: new Date().toISOString(), payment_id: null })
+      return done(error)
     }
-    await db.from('chat_messages').insert({
-      user_id: p.user_id,
-      course_id: p.course_id,
-      role: 'assistant',
-      content: '🎉 Төлөм ырасталды — курс ачылды! / Оплата подтверждена — курс открыт!',
-    })
-    return json(200, { ok: true })
-  }
+    case 'revoke': {
+      if (!isUuid(body.userId)) return json(400, { error: 'bad_user' })
+      const { error } = await db.from('enrollments').delete().eq('user_id', body.userId as string).eq('course_id', str(body.courseId, 60))
+      return done(error)
+    }
 
-  await db.from('chat_messages').insert({
-    user_id: p.user_id,
-    course_id: p.course_id,
-    role: 'assistant',
-    content: `Чек кабыл алынган жок / Чек не принят${reason ? `: ${reason}` : '.'} Суроо болсо — ушул жерге жазыңыз.`,
-  })
-  return json(200, { ok: true })
+    /* курс */
+    case 'course.save': {
+      const c = (body.course ?? {}) as Record<string, unknown>
+      const id = str(c.id, 60).toLowerCase()
+      if (!/^[a-z0-9-]{2,60}$/.test(id)) return json(400, { error: 'bad_id' })
+      const { error } = await db.from('courses').upsert({
+        id,
+        title_ky: str(c.title_ky) || id,
+        title_ru: str(c.title_ru) || str(c.title_ky) || id,
+        description_ky: str(c.description_ky, 2000),
+        description_ru: str(c.description_ru, 2000),
+        highlights_ky: strArr(c.highlights_ky),
+        highlights_ru: strArr(c.highlights_ru),
+        cover_url: optStr(c.cover_url, 500),
+        published: bool(c.published),
+        sort: int(c.sort, 0, 999),
+      })
+      return done(error, { id })
+    }
+    case 'tariff.save': {
+      const t = (body.tariff ?? {}) as Record<string, unknown>
+      const row = {
+        course_id: str(t.course_id, 60),
+        level: int(t.level, 1, 9),
+        title_ky: str(t.title_ky) || 'Тариф',
+        title_ru: str(t.title_ru) || str(t.title_ky) || 'Тариф',
+        price_som: int(t.price_som, 0, 10_000_000),
+        old_price_som: t.old_price_som === null || t.old_price_som === '' || t.old_price_som === undefined ? null : int(t.old_price_som, 0, 10_000_000),
+        features_ky: strArr(t.features_ky),
+        features_ru: strArr(t.features_ru),
+        active: bool(t.active),
+      }
+      const { error } = isUuid(t.id) ? await db.from('tariffs').update(row).eq('id', t.id as string) : await db.from('tariffs').insert(row)
+      return done(error)
+    }
+    case 'tariff.delete': {
+      const { error } = await db.from('tariffs').delete().eq('id', str(body.id, 40))
+      return done(error) // төлөмү бар тарифти өчүрүүгө болбойт → 409 in_use (анда «active» өчүр)
+    }
+    case 'module.save': {
+      const m = (body.module ?? {}) as Record<string, unknown>
+      const row = {
+        course_id: str(m.course_id, 60),
+        title_ky: str(m.title_ky) || 'Модуль',
+        title_ru: str(m.title_ru) || str(m.title_ky) || 'Модуль',
+        required_level: int(m.required_level, 1, 9),
+      }
+      if (isUuid(m.id)) return done((await db.from('modules').update(row).eq('id', m.id as string)).error)
+      const { count } = await db.from('modules').select('id', { count: 'exact', head: true }).eq('course_id', row.course_id)
+      return done((await db.from('modules').insert({ ...row, sort: count ?? 0 })).error)
+    }
+    case 'module.delete':
+      return done((await db.from('modules').delete().eq('id', str(body.id, 40))).error)
+    case 'lesson.save': {
+      const l = (body.lesson ?? {}) as Record<string, unknown>
+      const c = (body.content ?? {}) as Record<string, unknown>
+      const row = {
+        module_id: str(l.module_id, 40),
+        title_ky: str(l.title_ky) || 'Сабак',
+        title_ru: str(l.title_ru) || str(l.title_ky) || 'Урок',
+        duration_min: l.duration_min === '' || l.duration_min == null ? null : int(l.duration_min, 0, 600),
+        is_free_preview: bool(l.is_free_preview),
+        published: l.published === undefined ? true : bool(l.published),
+      }
+      let id = isUuid(l.id) ? (l.id as string) : null
+      if (id) {
+        const { error } = await db.from('lessons').update(row).eq('id', id)
+        if (error) return done(error)
+      } else {
+        const { count } = await db.from('lessons').select('id', { count: 'exact', head: true }).eq('module_id', row.module_id)
+        const { data, error } = await db.from('lessons').insert({ ...row, sort: count ?? 0 }).select('id').single()
+        if (error) return done(error)
+        id = data.id as string
+      }
+      const files = Array.isArray(c.files)
+        ? (c.files as Record<string, unknown>[])
+            .map((f) => ({ name: str(f.name, 120), url: str(f.url, 500) }))
+            .filter((f) => f.name && /^https:\/\//.test(f.url))
+            .slice(0, 20)
+        : []
+      const { error } = await db.from('lesson_content').upsert({
+        lesson_id: id,
+        body_ky: str(c.body_ky, 50_000),
+        body_ru: str(c.body_ru, 50_000),
+        video_id: optStr(c.video_id, 120),
+        video_provider: c.video_provider === 'youtube' ? 'youtube' : 'bunny',
+        files,
+      })
+      return done(error, { id })
+    }
+    case 'lesson.delete':
+      return done((await db.from('lessons').delete().eq('id', str(body.id, 40))).error)
+    case 'move': {
+      const table = body.table === 'modules' ? 'modules' : body.table === 'lessons' ? 'lessons' : null
+      if (!table || !isUuid(body.id)) return json(400, { error: 'bad_move' })
+      return moveSort(db, table, body.id as string, Number(body.dir))
+    }
+  }
+  return json(400, { error: 'bad_action' })
 }

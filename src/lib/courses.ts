@@ -95,21 +95,34 @@ export async function getCourse(id: string): Promise<CourseFull | null> {
   return { course: c.data as Course, tariffs: (t.data as Tariff[] | null) ?? [], modules }
 }
 
-export async function myEnrollment(courseId: string): Promise<Enrollment | null> {
+/** Кирген колдонуучунун id'си. Админге RLS баарын берет — ошондуктан «меники» суроолор ар дайым user_id менен чыпкаланат. */
+export async function myId(): Promise<string | null> {
   if (!supabase) return null
-  const { data } = await supabase.from('enrollments').select('course_id,level').eq('course_id', courseId).maybeSingle()
+  return (await supabase.auth.getSession()).data.session?.user.id ?? null
+}
+
+export async function myEnrollment(courseId: string): Promise<Enrollment | null> {
+  const uid = await myId()
+  if (!supabase || !uid) return null
+  const { data } = await supabase.from('enrollments').select('course_id,level').eq('user_id', uid).eq('course_id', courseId).maybeSingle()
   return (data as Enrollment | null) ?? null
 }
 
 export async function myEnrollments(): Promise<Enrollment[]> {
-  if (!supabase) return []
-  const { data } = await supabase.from('enrollments').select('course_id,level')
+  const uid = await myId()
+  if (!supabase || !uid) return []
+  const { data } = await supabase.from('enrollments').select('course_id,level').eq('user_id', uid)
   return (data as Enrollment[] | null) ?? []
 }
 
 export async function myPayments(courseId?: string): Promise<Payment[]> {
-  if (!supabase) return []
-  let q = supabase.from('payments').select('id,course_id,tariff_id,amount_expected,status,reject_reason,created_at').order('created_at', { ascending: false })
+  const uid = await myId()
+  if (!supabase || !uid) return []
+  let q = supabase
+    .from('payments')
+    .select('id,course_id,tariff_id,amount_expected,status,reject_reason,created_at')
+    .eq('user_id', uid)
+    .order('created_at', { ascending: false })
   if (courseId) q = q.eq('course_id', courseId)
   const { data } = await q
   return (data as Payment[] | null) ?? []

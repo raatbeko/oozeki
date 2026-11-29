@@ -4,9 +4,9 @@ import { site } from '../content/site'
 import { InstagramIcon } from './Logos'
 import { useTheme } from '../theme'
 import { useTr } from '../i18n'
-import { MusicButton } from './Music'
 import { useAuth } from '../lib/auth'
 import { supabase } from '../lib/supabase'
+import { ADMIN_PATH } from '../lib/paths'
 
 /** «Дагы» тизмеси — шапкада жана телефондун ылдыйкы панелинде бирдей. */
 export function useMoreNav() {
@@ -136,7 +136,7 @@ export function UserMenu() {
                   {tr('Кабинет', 'Кабинет')}
                 </Item>
                 {profile?.is_admin && (
-                  <Item href="/admin">
+                  <Item href={ADMIN_PATH}>
                     <span className="grid size-7 place-items-center text-ink-muted">⚙︎</span>
                     {tr('Админка', 'Админка')}
                   </Item>
@@ -152,10 +152,6 @@ export function UserMenu() {
             ))}
           {supabase && <div className="my-1 h-px bg-line" />}
           <ThemeRow />
-          <div className={`${row} cursor-default hover:bg-transparent`}>
-            <MusicButton />
-            <span>{tr('Музыка', 'Музыка')}</span>
-          </div>
           <a href={site.instagram} target="_blank" rel="noopener" role="menuitem" onClick={close} className={row}>
             <span className="grid size-7 place-items-center text-ink-muted">
               <InstagramIcon size={17} />

@@ -5,6 +5,7 @@ import { BackButton } from '../components/BackButton'
 import { useLang, useTr } from '../i18n'
 import { authedFetch, useAuth } from '../lib/auth'
 import { supabase } from '../lib/supabase'
+import { ADMIN_PATH } from '../lib/paths'
 import {
   canOpen,
   getCourse,
@@ -100,7 +101,7 @@ export function KabinetHome() {
           </div>
           <div className="mt-10 flex flex-wrap gap-3">
             {profile?.is_admin && (
-              <Link href="/admin" className="inline-flex min-h-11 items-center rounded-full border border-line bg-surface px-5 font-semibold hover:border-accent/50">
+              <Link href={ADMIN_PATH} className="inline-flex min-h-11 items-center rounded-full border border-line bg-surface px-5 font-semibold hover:border-accent/50">
                 {tr('Админка', 'Админка')}
               </Link>
             )}
@@ -115,14 +116,15 @@ export function KabinetHome() {
 }
 
 /* ── Сүрөттү кичирейтүү (чек үчүн) ─────────────────────── */
-async function toJpegBase64(file: File, max = 1600): Promise<string> {
+// 1280px жана 0.8 — чек окулат, бирок салмагы ~150–300 КБ (мобилдик интернетте тез)
+async function toJpegBase64(file: File, max = 1280): Promise<string> {
   const bmp = await createImageBitmap(file)
   const scale = Math.min(1, max / Math.max(bmp.width, bmp.height))
   const c = document.createElement('canvas')
   c.width = Math.round(bmp.width * scale)
   c.height = Math.round(bmp.height * scale)
   c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height)
-  return c.toDataURL('image/jpeg', 0.86).split(',')[1]
+  return c.toDataURL('image/jpeg', 0.8).split(',')[1]
 }
 
 interface ChatMsg {
@@ -130,6 +132,7 @@ interface ChatMsg {
   role: 'user' | 'assistant'
   content: string
   attachment_path: string | null
+  image?: string | null
 }
 
 /* ── Төлөм: тариф, QR жана жардамчы ────────────────────── */
@@ -158,10 +161,19 @@ function PayPanel({ data, level, target, payments, onChanged }: { data: CourseFu
     const { data: rows } = await supabase
       .from('chat_messages')
       .select('id,role,content,attachment_path')
+      .eq('user_id', session.user.id)
       .eq('course_id', data.course.id)
       .order('created_at')
       .limit(100)
-    setMsgs((rows as ChatMsg[] | null) ?? [])
+    const list = (rows as ChatMsg[] | null) ?? []
+    // Чектердин сүрөттөрү — жабык сактагычтан убактылуу шилтеме (өз папкасы гана)
+    const paths = list.map((m) => m.attachment_path).filter((x): x is string => !!x)
+    if (paths.length) {
+      const { data: signed } = await supabase.storage.from('receipts').createSignedUrls(paths, 3600)
+      const map = new Map((signed ?? []).map((s) => [s.path, s.signedUrl]))
+      list.forEach((m) => (m.image = m.attachment_path ? (map.get(m.attachment_path) ?? null) : null))
+    }
+    setMsgs(list)
   }, [data.course.id, session])
 
   useEffect(() => {
@@ -171,34 +183,56 @@ function PayPanel({ data, level, target, payments, onChanged }: { data: CourseFu
     endRef.current?.scrollIntoView({ block: 'nearest' })
   }, [msgs, busy])
 
+  const tempId = useRef(-1)
+  const push = (m: Omit<ChatMsg, 'id' | 'attachment_path'>) => {
+    const id = tempId.current--
+    setMsgs((list) => [...list, { id, attachment_path: null, ...m }])
+    return id
+  }
+  const patch = (id: number, content: string) => setMsgs((list) => list.map((m) => (m.id === id ? { ...m, content } : m)))
+
   const send = async (payload: { text?: string; image?: string; force?: boolean }) => {
+    // Өз билдирүүсү (жана чектин сүрөтү) дароо чатта көрүнөт
+    if (!payload.force) {
+      push({ role: 'user', content: payload.text ?? '📎 Чек', image: payload.image ? `data:image/jpeg;base64,${payload.image}` : null })
+    }
     setBusy(true)
     try {
       const res = await authedFetch('/api/course-chat', {
         method: 'POST',
         body: JSON.stringify({ course: data.course.id, level: sel, lang, ...payload }),
       })
-      const j = (await res.json().catch(() => ({}))) as { needsConfirm?: boolean; error?: string }
-      if (!res.ok) {
-        setMsgs((m) => [
-          ...m,
-          {
-            id: Date.now(),
-            role: 'assistant',
-            content:
-              j.error === 'rate_limited'
-                ? tr('Өтө көп билдирүү. Бир аздан кийин жазыңыз.', 'Слишком много сообщений. Напишите чуть позже.')
-                : j.error === 'image_too_big' || j.error === 'not_jpeg'
-                  ? tr('Бул сүрөттү ача албадым. Чектин скриншотун жибериңиз.', 'Не удалось открыть картинку. Отправьте скриншот чека.')
-                  : tr('Жардамчы азыр жооп бере албай жатат. Кийинчерээк кайра жазыңыз.', 'Помощник сейчас не отвечает. Попробуйте позже.'),
-            attachment_path: null,
-          },
-        ])
+      // Текст суроо — жооп сөз-сөзү менен агат
+      if (res.ok && (res.headers.get('content-type') ?? '').startsWith('text/plain') && res.body) {
+        const id = push({ role: 'assistant', content: '' })
+        setBusy(false)
+        const reader = res.body.getReader()
+        const dec = new TextDecoder()
+        let acc = ''
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) break
+          acc += dec.decode(value, { stream: true })
+          patch(id, acc)
+        }
         return
       }
+      const j = (await res.json().catch(() => ({}))) as { reply?: string; needsConfirm?: boolean; error?: string; status?: string }
+      if (!res.ok) {
+        push({
+          role: 'assistant',
+          content:
+            j.error === 'rate_limited'
+              ? tr('Өтө көп билдирүү. Бир аздан кийин жазыңыз.', 'Слишком много сообщений. Напишите чуть позже.')
+              : j.error === 'image_too_big' || j.error === 'not_jpeg'
+                ? tr('Бул сүрөттү ача албадым. Чектин скриншотун жибериңиз.', 'Не удалось открыть картинку. Отправьте скриншот чека.')
+                : tr('Жардамчы азыр жооп бере албай жатат. Кийинчерээк кайра жазыңыз.', 'Помощник сейчас не отвечает. Попробуйте позже.'),
+        })
+        return
+      }
+      if (j.reply) push({ role: 'assistant', content: j.reply })
       setConfirm(j.needsConfirm && payload.image ? payload.image : null)
-      await loadMsgs()
-      onChanged()
+      if (j.status === 'pending') onChanged()
     } finally {
       setBusy(false)
     }
@@ -206,81 +240,91 @@ function PayPanel({ data, level, target, payments, onChanged }: { data: CourseFu
 
   const onFile = async (f: File | undefined) => {
     if (!f) return
-    const b64 = await toJpegBase64(f)
-    await send({ image: b64, text: text.trim() || undefined })
+    const caption = text.trim() || undefined
     setText('')
+    const b64 = await toJpegBase64(f)
+    await send({ image: b64, text: caption })
   }
 
   if (!tariff) return null
   return (
-    <section className="mt-10 grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]" aria-label={tr('Төлөм', 'Оплата')}>
-      <div className="rounded-3xl border border-line bg-surface p-6">
-        {options.length > 1 && (
-          <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={tr('Тариф', 'Тариф')}>
-            {options.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                role="radio"
-                aria-checked={sel === t.level}
-                onClick={() => setSel(t.level)}
-                className={`min-h-10 rounded-full px-4 text-[14px] font-semibold ${sel === t.level ? 'bg-accent text-white' : 'border border-line bg-bg-soft'}`}
-              >
-                {tt(t.title_ky, t.title_ru)}
-              </button>
-            ))}
-          </div>
-        )}
-        <p className="mt-5 text-[14px] text-ink-muted">{level > 0 ? tr('Тарифти көтөрүү — айырмасын төлөйсүз', 'Повышение тарифа — оплачиваете разницу') : tr('Төлөнчү сумма', 'Сумма к оплате')}</p>
-        <p className="font-serif text-4xl font-bold text-accent">{som(amount)}</p>
-
-        {pending ? (
-          <div className="mt-6 rounded-2xl bg-bg-soft p-4">
-            <p className="font-semibold">⏳ {tr('Чек текшерилүүдө', 'Чек на проверке')}</p>
-            <p className="mt-1 text-[14px] text-ink-muted">{tr('Автор төлөмдү текшерип, курсту ачат. Бул бетти жаап койсоңуз болот.', 'Автор проверит оплату и откроет курс. Эту страницу можно закрыть.')}</p>
-          </div>
-        ) : (
-          <>
-            <ol className="mt-6 grid gap-2 text-[15px]">
-              <li>1. {tr('Банк тиркемесинде QR\'ды сканерлеңиз', 'Отсканируйте QR в банковском приложении')}</li>
-              <li>2. {tr(`Так ${som(amount)} которуңуз`, `Переведите ровно ${som(amount)}`)}</li>
-              <li>3. {tr('Чектин скриншотун чатка жибериңиз (📎)', 'Отправьте скриншот чека в чат (📎)')}</li>
-            </ol>
-            {qrOk ? (
-              <img src="/pay/qr.webp" alt={tr('Төлөм үчүн QR', 'QR для оплаты')} onError={() => setQrOk(false)} className="mx-auto mt-5 aspect-square w-full max-w-[260px] rounded-2xl border border-line bg-white object-contain p-3" />
-            ) : (
-              <div className="mx-auto mt-5 grid aspect-square w-full max-w-[260px] place-items-center rounded-2xl border border-dashed border-line text-center text-[14px] text-ink-muted">
-                {tr('QR жакында кошулат', 'QR скоро появится')}
-              </div>
-            )}
-            {rejected && (
-              <p className="mt-5 rounded-2xl bg-bg-soft p-4 text-[14px]">
-                ⚠️ {tr('Мурунку чек кабыл алынган жок', 'Прошлый чек не принят')}
-                {rejected.reject_reason ? `: ${rejected.reject_reason}` : '.'}
-              </p>
-            )}
-          </>
-        )}
-      </div>
-
-      <div className="flex min-h-[460px] flex-col rounded-3xl border border-line bg-surface">
-        <div className="border-b border-line px-5 py-3.5">
+    <section className="mx-auto mt-8 flex max-w-2xl flex-col rounded-3xl border border-line bg-surface" aria-label={tr('Төлөм', 'Оплата')}>
+      <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+        <div>
           <p className="font-semibold">{tr('Жардамчы', 'Помощник')}</p>
           <p className="text-[13px] text-ink-muted">{tr('Төлөм боюнча суроо бериңиз же чекти жибериңиз', 'Спросите про оплату или отправьте чек')}</p>
         </div>
-        <div className="flex-1 space-y-3 overflow-y-auto p-5" aria-live="polite">
-          {msgs.length === 0 && (
-            <Bubble role="assistant">
+        <span className="shrink-0 rounded-full bg-accent/12 px-3 py-1 font-serif text-[17px] font-bold text-accent">{som(amount)}</span>
+      </div>
+      {options.length > 1 && (
+        <div className="flex flex-wrap gap-2 border-b border-line px-5 py-3" role="radiogroup" aria-label={tr('Тариф', 'Тариф')}>
+          {options.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="radio"
+              aria-checked={sel === t.level}
+              onClick={() => setSel(t.level)}
+              className={`min-h-10 rounded-full px-4 text-[14px] font-semibold ${sel === t.level ? 'bg-accent text-white' : 'border border-line bg-bg-soft'}`}
+            >
+              {tt(t.title_ky, t.title_ru)}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="max-h-[70dvh] min-h-[360px] flex-1 space-y-3 overflow-y-auto p-5" aria-live="polite">
+        {pending ? (
+          <AssistantCard>
+            <p className="font-semibold">⏳ {tr('Чек текшерилүүдө', 'Чек на проверке')}</p>
+            <p className="mt-1 text-ink-muted">{tr('Автор төлөмдү текшерип, курсту ачат. Бул бетти жаап койсоңуз болот.', 'Автор проверит оплату и откроет курс. Эту страницу можно закрыть.')}</p>
+          </AssistantCard>
+        ) : (
+          <AssistantCard>
+            <p>
               {tr(
-                `Салам! «${data.course.title_ky}» курсуна жазылуу үчүн QR аркылуу ${som(amount)} төлөп, чектин скриншотун ушул жерге жибериңиз. Суроо болсо — жазыңыз.`,
-                `Привет! Чтобы записаться на курс «${data.course.title_ru}», оплатите ${som(amount)} по QR и отправьте сюда скриншот чека. Если есть вопросы — пишите.`,
+                `Салам! «${data.course.title_ky}» курсуна жазылуу үчүн:`,
+                `Привет! Чтобы записаться на курс «${data.course.title_ru}»:`,
               )}
-            </Bubble>
-          )}
+            </p>
+            <ol className="mt-2 grid gap-1">
+              <li>1. {tr('Банк тиркемесинде QR\'ды сканерлеңиз', 'Отсканируйте QR в банковском приложении')}</li>
+              <li>
+                2. {tr('Так', 'Переведите ровно')} <b className="text-accent">{som(amount)}</b> {tr('которуңуз', '')}
+              </li>
+              <li>3. {tr('Чектин скриншотун ушул жерге жибериңиз (📎)', 'Отправьте сюда скриншот чека (📎)')}</li>
+            </ol>
+            {qrOk ? (
+              <img
+                src="/pay/qr.webp"
+                alt={tr('Төлөм үчүн QR', 'QR для оплаты')}
+                onError={() => setQrOk(false)}
+                className="mt-3 aspect-square w-full max-w-[240px] rounded-xl bg-white object-contain p-2.5"
+              />
+            ) : (
+              <div className="mt-3 grid aspect-square w-full max-w-[240px] place-items-center rounded-xl border border-dashed border-line text-center text-[14px] text-ink-muted">
+                {tr('QR жакында кошулат', 'QR скоро появится')}
+              </div>
+            )}
+            <p className="mt-3 text-ink-muted">{tr('Суроо болсо — жазыңыз.', 'Если есть вопросы — пишите.')}</p>
+          </AssistantCard>
+        )}
+        {rejected && !pending && (
+          <Bubble role="assistant">
+            ⚠️ {tr('Мурунку чек кабыл алынган жок', 'Прошлый чек не принят')}
+            {rejected.reject_reason ? `: ${rejected.reject_reason}` : '.'}
+          </Bubble>
+        )}
           {msgs.map((m) => (
-            <Bubble key={m.id} role={m.role}>
-              {m.content}
-            </Bubble>
+            <div key={m.id} className="grid gap-1.5">
+              {m.image && (
+                <div className={`flex ${m.role === 'user' ? 'justify-end' : ''}`}>
+                  <a href={m.image} target="_blank" rel="noopener">
+                    <img src={m.image} alt="Чек" loading="lazy" className="max-h-64 w-auto max-w-[220px] rounded-2xl border border-line object-cover" />
+                  </a>
+                </div>
+              )}
+              <Bubble role={m.role}>{m.content}</Bubble>
+            </div>
           ))}
           {busy && <Bubble role="assistant">…</Bubble>}
           <div ref={endRef} />
@@ -326,9 +370,13 @@ function PayPanel({ data, level, target, payments, onChanged }: { data: CourseFu
             {tr('Жөнөт', 'Отпр.')}
           </button>
         </form>
-      </div>
     </section>
   )
+}
+
+/** Жардамчынын «бай» билдирүүсү: тизме, QR ж.б. */
+function AssistantCard({ children }: { children: ReactNode }) {
+  return <div className="max-w-[88%] rounded-2xl bg-bg-soft px-4 py-3 text-[15px] leading-relaxed">{children}</div>
 }
 
 function Bubble({ role, children }: { role: 'user' | 'assistant'; children: ReactNode }) {

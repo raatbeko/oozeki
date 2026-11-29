@@ -11,6 +11,7 @@ import { ReelsTemplate } from './pages/ReelsTemplate'
 import { CoursesList, CoursePage } from './pages/Kurstar'
 import { KabinetHome, KabinetCourse, LessonPage } from './pages/Kabinet'
 import { Admin } from './pages/Admin'
+import { ADMIN_PATH } from './lib/paths'
 import { useEffect } from 'react'
 import { useContent } from './content/useContent'
 import { useTr } from './i18n'
@@ -44,7 +45,7 @@ function Route({ path }: { path: string }) {
   if (path === '/reels-template') return <ReelsTemplate />
   if (path === '/kurstar') return <CoursesList />
   if (path === '/kabinet') return <KabinetHome />
-  if (path === '/admin') return <Admin />
+  if (path === ADMIN_PATH) return <Admin />
   const k = path.match(/^\/kurstar\/([\w-]+)$/)
   if (k) return <CoursePage key={k[1]} id={k[1]} />
   const kc = path.match(/^\/kabinet\/([\w-]+)$/)
@@ -80,7 +81,7 @@ export default function App() {
       <Footer />
       <div className="h-[calc(3.5rem+env(safe-area-inset-bottom))] md:hidden" aria-hidden="true" />
       <BottomBar path={path} />
-      <ChatWidget />
+      {path === '/' && <ChatWidget />}
     </>
   )
 }

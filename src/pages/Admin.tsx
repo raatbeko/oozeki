@@ -1,176 +1,1106 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useTitle } from '../router'
-import { PageHead } from '../components/Layout'
 import { authedFetch, useAuth } from '../lib/auth'
 import { som } from '../lib/courses'
 
-interface Row {
+import { ADMIN_PATH } from '../lib/paths'
+
+/* ── API ─────────────────────────────────────────────── */
+async function apiGet<T>(qs: string): Promise<T> {
+  const r = await authedFetch(`/api/admin?${qs}`)
+  if (!r.ok) throw new Error(String(r.status))
+  return (await r.json()) as T
+}
+async function apiPost(body: Record<string, unknown>): Promise<{ ok?: boolean; error?: string; id?: string }> {
+  const r = await authedFetch('/api/admin', { method: 'POST', body: JSON.stringify(body) })
+  const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string; id?: string }
+  if (!r.ok) {
+    const msg: Record<string, string> = {
+      in_use: 'Колдонулуп жатат — өчүрүүгө болбойт (төлөмү бар). Анын ордуна жашыр.',
+      no_user: 'Мындай почта менен колдонуучу жок. Адам адегенде сайтка Google менен бир жолу кириши керек.',
+      already_reviewed_or_missing: 'Бул чек мурунтан каралган.',
+      bad_id: 'ID: латын тамгалары, сандар жана «-» гана (мисалы: claude-code).',
+    }
+    notify(msg[j.error ?? ''] ?? `Ката: ${j.error ?? r.status}`)
+  }
+  return j
+}
+
+/* ── Түрлөр ──────────────────────────────────────────── */
+interface Profile {
   id: string
+  email: string | null
+  full_name: string | null
+  avatar_url: string | null
+}
+interface Stats {
+  pending: number
+  students: number
+  revenueMonth: number
+  newUsersWeek: number
+}
+interface PaymentRow {
+  id: string
+  user_id: string
   course_id: string
   amount_expected: number
   receipt_url: string | null
-  extracted: { amount?: number | null; currency?: string | null; date?: string | null; recipient?: string | null; sender?: string | null; bank?: string | null; txn_id?: string | null } | null
+  extracted: Record<string, unknown> | null
   ai_flags: string[]
   status: 'pending' | 'approved' | 'rejected'
   reject_reason: string | null
   created_at: string
-  profile: { email: string | null; full_name: string | null; avatar_url: string | null } | null
+  profile: Profile | null
   tariff: { title_ky: string; level: number; price_som: number } | null
 }
 
 const FLAG: Record<string, string> = {
-  unreadable: 'начар окулат / чек эмес окшойт',
-  amount_mismatch: 'сумма дал келбейт',
-  no_amount: 'сумма табылган жок',
-  duplicate_image: 'бул сүрөт мурун жиберилген',
-  duplicate_txn: 'бул транзакция номери мурун болгон',
-  user_insisted: 'колдонуучу «ошентсе да жөнөт» басты',
-  recipient_mismatch: 'алуучу PAY_RECIPIENT менен дал келбейт',
-  old_date: 'чектин күнү эски же келечекте',
+  unreadable: 'Начар окулат же чек эмес',
+  amount_mismatch: 'Сумма дал келбейт',
+  no_amount: 'Сумма табылган жок',
+  duplicate_image: 'Бул сүрөт мурун жиберилген',
+  duplicate_txn: 'Транзакция номери мурун болгон',
+  user_insisted: '«Ошентсе да жөнөт» басылган',
+  recipient_mismatch: 'Алуучу дал келбейт',
+  old_date: 'Күнү эски же келечекте',
+}
+const v = (x: unknown) => (x == null || x === '' ? '—' : typeof x === 'string' || typeof x === 'number' ? String(x) : '—')
+const when = (s: string) => new Date(s).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+
+/* ── Жалпы UI ────────────────────────────────────────── */
+const input = 'min-h-10 w-full rounded-xl border border-line bg-bg px-3 text-[14px] outline-none focus:border-accent'
+const btn = 'inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl px-4 text-[14px] font-semibold transition disabled:opacity-40'
+const btnMain = `${btn} bg-accent text-white hover:brightness-110`
+const btnGhost = `${btn} border border-line bg-bg-soft hover:border-accent/50`
+
+function Card({ children, className = '' }: { children: ReactNode; className?: string }) {
+  return <div className={`rounded-2xl border border-line bg-surface ${className}`}>{children}</div>
+}
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="grid gap-1">
+      <span className="text-[12px] font-semibold tracking-wide text-ink-muted uppercase">{label}</span>
+      {children}
+    </label>
+  )
+}
+function Avatar({ p, size = 36 }: { p: Profile | null; size?: number }) {
+  return p?.avatar_url ? (
+    <img src={p.avatar_url} alt="" referrerPolicy="no-referrer" className="shrink-0 rounded-full" style={{ width: size, height: size }} />
+  ) : (
+    <span className="grid shrink-0 place-items-center rounded-full bg-bg-soft text-[13px] font-bold text-ink-muted" style={{ width: size, height: size }}>
+      {(p?.full_name ?? p?.email ?? '?').slice(0, 1).toUpperCase()}
+    </span>
+  )
 }
 
-/** ЖИ окуган маани — ар дайым жөн текст (объект келсе да бет кулабайт). */
-const v = (x: unknown) => (x == null || x === '' ? '?' : typeof x === 'string' || typeof x === 'number' ? String(x) : '?')
+/* ── Статистика ──────────────────────────────────────── */
+function StatsBar({ stats }: { stats: Stats | null }) {
+  const items = [
+    { label: 'Текшерүүдө', value: stats?.pending ?? '…', accent: (stats?.pending ?? 0) > 0 },
+    { label: 'Окуучулар', value: stats?.students ?? '…' },
+    { label: 'Ай ичинде', value: stats ? som(stats.revenueMonth) : '…' },
+    { label: 'Жаңы (7 күн)', value: stats?.newUsersWeek ?? '…' },
+  ]
+  return (
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {items.map((s) => (
+        <Card key={s.label} className={`p-4 ${s.accent ? 'border-accent/60' : ''}`}>
+          <p className="text-[12px] font-semibold tracking-wide text-ink-muted uppercase">{s.label}</p>
+          <p className={`mt-1 font-serif text-[26px] leading-tight font-bold ${s.accent ? 'text-accent' : ''}`}>{s.value}</p>
+        </Card>
+      ))}
+    </div>
+  )
+}
+
+/* ── Төлөмдөр ────────────────────────────────────────── */
+function Payments({ onChanged }: { onChanged: () => void }) {
+  const [status, setStatus] = useState<'pending' | 'approved' | 'rejected' | 'all'>('pending')
+  const [page, setPage] = useState(0)
+  const [rows, setRows] = useState<PaymentRow[] | null>(null)
+  const [hasMore, setHasMore] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const load = useCallback(() => {
+    setRows(null)
+    apiGet<{ payments: PaymentRow[]; hasMore: boolean }>(`view=payments&status=${status}&page=${page}`)
+      .then((j) => (setRows(j.payments), setHasMore(j.hasMore)))
+      .catch(() => setRows([]))
+  }, [status, page])
+  useEffect(load, [load])
+  useEffect(() => setPage(0), [status])
+
+  const decide = async (p: PaymentRow, decision: 'approve' | 'reject') => {
+    let reason: string | undefined
+    if (decision === 'reject') {
+      const r = await askText('Четке кагуунун себеби', 'Окуучуга чатта көрүнөт.', 'Төлөм банкта табылган жок')
+      if (r === null) return
+      reason = r
+    } else if (!(await ask('Курсту ачуу', `${som(p.amount_expected)} банкка келгенин текшердиңизби?`, 'Ооба, ачуу'))) return
+
+    setBusy(true)
+    await apiPost({ action: 'payment', paymentId: p.id, decision, reason })
+    setBusy(false)
+    load()
+    onChanged()
+  }
+
+  const [head, ...rest] = rows ?? []
+  return (
+    <div className="grid gap-4">
+      <div className="flex flex-wrap gap-2">
+        {(['pending', 'approved', 'rejected', 'all'] as const).map((s) => (
+          <button key={s} type="button" onClick={() => setStatus(s)} className={status === s ? btnMain : btnGhost}>
+            {{ pending: 'Кезек', approved: 'Бекитилген', rejected: 'Четке кагылган', all: 'Баары' }[s]}
+          </button>
+        ))}
+      </div>
+      {rows === null ? (
+        <p className="text-ink-muted">Жүктөлүүдө…</p>
+      ) : rows.length === 0 ? (
+        <Card className="p-10 text-center text-ink-muted">{status === 'pending' ? '🎉 Кезек бош — текшере турган чек жок' : 'Бош'}</Card>
+      ) : status === 'pending' ? (
+        <>
+          <PaymentFocus p={head} busy={busy} onDecide={decide} />
+          {rest.length > 0 && (
+            <div>
+              <p className="mb-2 text-[13px] font-semibold text-ink-muted">Кезекте дагы {rest.length}</p>
+              <div className="grid gap-2">
+                {rest.map((p) => (
+                  <PaymentLine key={p.id} p={p} />
+                ))}
+              </div>
+            </div>
+          )}
+        </>
+      ) : (
+        <div className="grid gap-2">
+          {rows.map((p) => (
+            <PaymentLine key={p.id} p={p} />
+          ))}
+        </div>
+      )}
+      <Pager page={page} hasMore={hasMore} onPage={setPage} />
+    </div>
+  )
+}
+
+/** Барактар: ← 1 2 3 → (серверден 20дан келет) */
+function Pager({ page, hasMore, onPage }: { page: number; hasMore: boolean; onPage: (p: number) => void }) {
+  if (page === 0 && !hasMore) return null
+  return (
+    <div className="flex items-center justify-center gap-2 pt-2">
+      <button type="button" disabled={page === 0} onClick={() => onPage(page - 1)} className={`${btnGhost} px-3`} aria-label="Мурунку барак">
+        ←
+      </button>
+      <span className="min-w-16 text-center text-[14px] font-semibold">{page + 1}-барак</span>
+      <button type="button" disabled={!hasMore} onClick={() => onPage(page + 1)} className={`${btnGhost} px-3`} aria-label="Кийинки барак">
+        →
+      </button>
+    </div>
+  )
+}
+
+/* ── Өз диалог терезелери (браузердин confirm/prompt ордуна) ── */
+interface DialogReq {
+  title: string
+  text?: string
+  input?: string
+  ok?: string
+  danger?: boolean
+  alertOnly?: boolean
+  resolve: (v: string | boolean | null) => void
+}
+let openDialog: ((r: DialogReq) => void) | null = null
+const dialog = (o: Omit<DialogReq, 'resolve'>) =>
+  new Promise<string | boolean | null>((resolve) => (openDialog ? openDialog({ ...o, resolve }) : resolve(null)))
+const ask = (title: string, text?: string, ok = 'Ооба', danger = false) => dialog({ title, text, ok, danger }).then((v) => v === true)
+const askText = (title: string, text: string, input: string) => dialog({ title, text, input, ok: 'Сактоо' }).then((v) => (typeof v === 'string' ? v : null))
+const notify = (title: string) => void dialog({ title, alertOnly: true })
+
+function DialogHost() {
+  const [req, setReq] = useState<DialogReq | null>(null)
+  const [val, setVal] = useState('')
+  useEffect(() => {
+    openDialog = (r) => (setVal(r.input ?? ''), setReq(r))
+    return () => {
+      openDialog = null
+    }
+  }, [])
+  useEffect(() => {
+    if (!req) return
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close(null)
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  })
+  if (!req) return null
+  const close = (v: string | boolean | null) => {
+    req.resolve(v)
+    setReq(null)
+  }
+  const submit = () => close(req.input !== undefined ? val.trim() : true)
+  return (
+    <div className="fixed inset-0 z-[80] grid place-items-center bg-black/55 p-4 backdrop-blur-sm" onClick={() => close(null)}>
+      <div role="dialog" aria-modal="true" aria-label={req.title} onClick={(e) => e.stopPropagation()} className="w-full max-w-md rounded-2xl border border-line bg-surface p-5 shadow-2xl">
+        <p className="font-serif text-[20px] font-bold">{req.title}</p>
+        {req.text && <p className="mt-1.5 text-[14px] text-ink-muted">{req.text}</p>}
+        {req.input !== undefined && (
+          <input
+            autoFocus
+            className={`${input} mt-4`}
+            value={val}
+            onChange={(e) => setVal(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && submit()}
+          />
+        )}
+        <div className="mt-5 flex justify-end gap-2">
+          {!req.alertOnly && (
+            <button type="button" onClick={() => close(null)} className={btnGhost}>
+              Жокко чыгаруу
+            </button>
+          )}
+          <button
+            type="button"
+            autoFocus={req.input === undefined}
+            onClick={submit}
+            className={req.danger ? `${btn} bg-red-600 text-white hover:brightness-110` : btnMain}
+          >
+            {req.alertOnly ? 'Түшүндүм' : (req.ok ?? 'Ооба')}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function PaymentFocus({ p, busy, onDecide }: { p: PaymentRow; busy: boolean; onDecide: (p: PaymentRow, d: 'approve' | 'reject') => void }) {
+  const ex = p.extracted ?? {}
+  return (
+    <Card className="grid overflow-hidden md:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+      <div className="grid place-items-center bg-black/30 p-3">
+        {p.receipt_url ? (
+          <a href={p.receipt_url} target="_blank" rel="noopener" title="Толук көрүү">
+            <img src={p.receipt_url} alt="Чек" className="max-h-[62vh] w-auto rounded-lg object-contain" />
+          </a>
+        ) : (
+          <p className="py-20 text-ink-muted">Чек жок</p>
+        )}
+      </div>
+      <div className="flex flex-col p-5">
+        <div className="flex items-center gap-3">
+          <Avatar p={p.profile} size={44} />
+          <div className="min-w-0">
+            <p className="truncate font-semibold">{p.profile?.full_name ?? '—'}</p>
+            <p className="truncate text-[13px] text-ink-muted">{p.profile?.email}</p>
+          </div>
+          <span className="ml-auto text-[12px] text-ink-muted">{when(p.created_at)}</span>
+        </div>
+        <div className="mt-5 rounded-xl bg-bg-soft p-4">
+          <p className="text-[12px] font-semibold tracking-wide text-ink-muted uppercase">Күтүлгөн сумма</p>
+          <p className="font-serif text-[32px] leading-tight font-bold text-accent">{som(p.amount_expected)}</p>
+          <p className="text-[13px] text-ink-muted">
+            {p.course_id} · {p.tariff?.title_ky}
+          </p>
+        </div>
+        <p className="mt-5 text-[12px] font-semibold tracking-wide text-accent uppercase">ЖИ окуду — банктан текшер</p>
+        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[14px]">
+          <dt className="text-ink-muted">Сумма</dt>
+          <dd className="font-semibold">
+            {v(ex.amount)} {ex.currency ? v(ex.currency) : ''}
+          </dd>
+          <dt className="text-ink-muted">Алуучу</dt>
+          <dd>{v(ex.recipient)}</dd>
+          <dt className="text-ink-muted">Жөнөтүүчү</dt>
+          <dd>{v(ex.sender)}</dd>
+          <dt className="text-ink-muted">Күнү</dt>
+          <dd>{v(ex.date)}</dd>
+          <dt className="text-ink-muted">Банк</dt>
+          <dd>{v(ex.bank)}</dd>
+          <dt className="text-ink-muted">Транзакция</dt>
+          <dd className="break-all">{v(ex.txn_id)}</dd>
+        </dl>
+        {p.ai_flags.length > 0 && (
+          <ul className="mt-4 grid gap-1.5">
+            {p.ai_flags.map((f) => (
+              <li key={f} className="rounded-lg bg-accent/10 px-3 py-1.5 text-[13px] font-semibold text-accent">
+                ⚠ {FLAG[f] ?? v(f)}
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="mt-auto grid grid-cols-[1fr_auto] gap-2 pt-6">
+          <button type="button" disabled={busy} onClick={() => onDecide(p, 'approve')} className={`${btnMain} min-h-13 text-[16px]`}>
+            ✓ Төлөдү — курсту ачуу
+          </button>
+          <button type="button" disabled={busy} onClick={() => onDecide(p, 'reject')} className={`${btnGhost} min-h-13`}>
+            Четке кагуу
+          </button>
+        </div>
+      </div>
+    </Card>
+  )
+}
+
+function PaymentLine({ p }: { p: PaymentRow }) {
+  return (
+    <Card className="flex items-center gap-3 p-3">
+      {p.receipt_url ? (
+        <a href={p.receipt_url} target="_blank" rel="noopener">
+          <img src={p.receipt_url} alt="Чек" className="size-12 rounded-lg object-cover" />
+        </a>
+      ) : (
+        <span className="size-12 rounded-lg bg-bg-soft" />
+      )}
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[14px] font-semibold">{p.profile?.full_name ?? p.profile?.email ?? '—'}</p>
+        <p className="truncate text-[12.5px] text-ink-muted">
+          {som(p.amount_expected)} · {p.tariff?.title_ky} · {when(p.created_at)}
+        </p>
+      </div>
+      <span
+        className={`shrink-0 rounded-full px-2.5 py-0.5 text-[12px] font-semibold ${
+          p.status === 'approved' ? 'bg-emerald-500/15 text-emerald-500' : p.status === 'rejected' ? 'bg-bg-soft text-ink-muted' : 'bg-accent/15 text-accent'
+        }`}
+        title={p.reject_reason ?? undefined}
+      >
+        {{ pending: 'кезекте', approved: 'бекитилди', rejected: 'четке кагылды' }[p.status]}
+      </span>
+    </Card>
+  )
+}
+
+/* ── Окуучулар ───────────────────────────────────────── */
+interface StudentRow {
+  user_id: string
+  course_id: string
+  level: number
+  granted_at: string
+  payment_id: string | null
+  profile: Profile | null
+}
+function Students({ courses, onChanged }: { courses: { id: string; title_ky: string }[]; onChanged: () => void }) {
+  const [rows, setRows] = useState<StudentRow[] | null>(null)
+  const [q, setQ] = useState('')
+  const [query, setQuery] = useState('')
+  const [page, setPage] = useState(0)
+  const [hasMore, setHasMore] = useState(false)
+  const [email, setEmail] = useState('')
+  const [course, setCourse] = useState(courses[0]?.id ?? '')
+  const [level, setLevel] = useState(1)
+  const load = useCallback(() => {
+    setRows(null)
+    apiGet<{ students: StudentRow[]; hasMore: boolean }>(`view=students&page=${page}&q=${encodeURIComponent(query)}`)
+      .then((j) => (setRows(j.students), setHasMore(j.hasMore)))
+      .catch(() => setRows([]))
+  }, [page, query])
+  useEffect(load, [load])
+  // Издөө — терип бүткөндөн 400 мс кийин серверде
+  useEffect(() => {
+    const id = window.setTimeout(() => (setQuery(q.trim()), setPage(0)), 400)
+    return () => window.clearTimeout(id)
+  }, [q])
+  useEffect(() => {
+    if (!course && courses[0]) setCourse(courses[0].id)
+  }, [courses, course])
+
+  const grant = async () => {
+    if (!email.trim() || !course) return
+    const j = await apiPost({ action: 'grant', email, courseId: course, level })
+    if (j.ok) {
+      setEmail('')
+      load()
+      onChanged()
+    }
+  }
+  const revoke = async (r: StudentRow) => {
+    if (!(await ask('Жеткиликтүүлүктү жабуу', `${r.profile?.email} — «${r.course_id}» курсу жабылат.`, 'Жабуу', true))) return
+    const j = await apiPost({ action: 'revoke', userId: r.user_id, courseId: r.course_id })
+    if (j.ok) {
+      load()
+      onChanged()
+    }
+  }
+  const shown = rows ?? []
+
+  return (
+    <div className="grid gap-4">
+      <Card className="p-4">
+        <p className="font-semibold">Колго ачуу</p>
+        <p className="mt-0.5 text-[13px] text-ink-muted">Досуңа же ката болсо. Адам сайтка Google менен бир жолу кирген болушу керек.</p>
+        <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_auto_auto_auto]">
+          <input className={input} type="email" placeholder="почта@gmail.com" value={email} onChange={(e) => setEmail(e.target.value)} />
+          <select className={input} value={course} onChange={(e) => setCourse(e.target.value)}>
+            {courses.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.title_ky}
+              </option>
+            ))}
+          </select>
+          <select className={input} value={level} onChange={(e) => setLevel(Number(e.target.value))}>
+            {[1, 2, 3].map((l) => (
+              <option key={l} value={l}>
+                Деңгээл {l}
+              </option>
+            ))}
+          </select>
+          <button type="button" onClick={grant} className={btnMain}>
+            Ачуу
+          </button>
+        </div>
+      </Card>
+      <input className={input} placeholder="Издөө: аты же почта" value={q} onChange={(e) => setQ(e.target.value)} />
+      {rows === null ? (
+        <p className="text-ink-muted">Жүктөлүүдө…</p>
+      ) : shown.length === 0 ? (
+        <Card className="p-8 text-center text-ink-muted">Азырынча окуучу жок</Card>
+      ) : (
+        <div className="grid gap-2">
+          {shown.map((r) => (
+            <Card key={`${r.user_id}-${r.course_id}`} className="flex items-center gap-3 p-3">
+              <Avatar p={r.profile} />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[14px] font-semibold">{r.profile?.full_name ?? '—'}</p>
+                <p className="truncate text-[12.5px] text-ink-muted">
+                  {r.profile?.email} · {r.course_id} · деңгээл {r.level} · {when(r.granted_at)} {r.payment_id ? '' : '· колго'}
+                </p>
+              </div>
+              <button type="button" onClick={() => revoke(r)} className={`${btnGhost} min-h-9 px-3 text-[13px]`}>
+                Жабуу
+              </button>
+            </Card>
+          ))}
+        </div>
+      )}
+      <Pager page={page} hasMore={hasMore} onPage={setPage} />
+    </div>
+  )
+}
+
+/* ── Чаттар ──────────────────────────────────────────── */
+interface Thread {
+  user_id: string
+  course_id: string
+  last: string
+  at: string
+  count: number
+  profile: Profile | null
+}
+function Chats() {
+  const [threads, setThreads] = useState<Thread[] | null>(null)
+  const [page, setPage] = useState(0)
+  const [hasMore, setHasMore] = useState(false)
+  const [open, setOpen] = useState<Thread | null>(null)
+  const [msgs, setMsgs] = useState<{ id: number; role: string; content: string; created_at: string; image?: string | null }[]>([])
+  useEffect(() => {
+    setThreads(null)
+    apiGet<{ threads: Thread[]; hasMore: boolean }>(`view=chats&page=${page}`)
+      .then((j) => (setThreads(j.threads), setHasMore(j.hasMore)))
+      .catch(() => setThreads([]))
+  }, [page])
+  useEffect(() => {
+    if (!open) return
+    setMsgs([])
+    apiGet<{ messages: typeof msgs }>(`view=chat&user=${open.user_id}&course=${encodeURIComponent(open.course_id)}`).then((j) => setMsgs(j.messages))
+  }, [open])
+
+  if (threads === null) return <p className="text-ink-muted">Жүктөлүүдө…</p>
+  if (threads.length === 0 && page === 0) return <Card className="p-8 text-center text-ink-muted">Азырынча чат жок</Card>
+  return (
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+      <div className={`grid content-start gap-2 ${open ? 'hidden lg:grid' : ''}`}>
+        {threads.map((t) => (
+          <button
+            key={`${t.user_id}|${t.course_id}`}
+            type="button"
+            onClick={() => setOpen(t)}
+            className={`flex items-center gap-3 rounded-2xl border p-3 text-left transition ${open === t ? 'border-accent/60 bg-surface' : 'border-line bg-surface hover:border-accent/40'}`}
+          >
+            <Avatar p={t.profile} />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[14px] font-semibold">{t.profile?.full_name ?? t.profile?.email ?? '—'}</p>
+              <p className="truncate text-[12.5px] text-ink-muted">{t.last}</p>
+            </div>
+            <span className="shrink-0 text-[11.5px] text-ink-muted">{when(t.at)}</span>
+          </button>
+        ))}
+        <Pager page={page} hasMore={hasMore} onPage={(n) => (setOpen(null), setPage(n))} />
+      </div>
+      {open && (
+        <Card className="flex max-h-[75vh] flex-col">
+          <div className="flex items-center gap-3 border-b border-line p-3">
+            <button type="button" onClick={() => setOpen(null)} className={`${btnGhost} min-h-9 px-3 lg:hidden`}>
+              ←
+            </button>
+            <Avatar p={open.profile} size={32} />
+            <p className="truncate font-semibold">{open.profile?.full_name ?? open.profile?.email}</p>
+          </div>
+          <div className="flex-1 space-y-2 overflow-y-auto p-4">
+            {msgs.map((m) => (
+              <div key={m.id} className={`flex flex-col gap-1 ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
+                {m.image && (
+                  <a href={m.image} target="_blank" rel="noopener">
+                    <img src={m.image} alt="Чек" loading="lazy" className="max-h-56 w-auto max-w-[200px] rounded-xl border border-line object-cover" />
+                  </a>
+                )}
+                <p className={`max-w-[85%] rounded-2xl px-3.5 py-2 text-[14px] whitespace-pre-wrap ${m.role === 'user' ? 'bg-accent text-white' : 'bg-bg-soft'}`}>{m.content}</p>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+    </div>
+  )
+}
+
+/* ── Курстар (редактор) ──────────────────────────────── */
+interface CourseRow {
+  id: string
+  title_ky: string
+  title_ru: string
+  description_ky: string
+  description_ru: string
+  highlights_ky: string[]
+  highlights_ru: string[]
+  cover_url: string | null
+  published: boolean
+  sort: number
+}
+interface TariffRow {
+  id?: string
+  course_id: string
+  level: number
+  title_ky: string
+  title_ru: string
+  price_som: number
+  old_price_som: number | null
+  features_ky: string[]
+  features_ru: string[]
+  active: boolean
+}
+interface LessonRow {
+  id?: string
+  module_id: string
+  title_ky: string
+  title_ru: string
+  duration_min: number | null
+  is_free_preview: boolean
+  published: boolean
+  content: { body_ky: string; body_ru: string; video_id: string | null; video_provider: 'bunny' | 'youtube'; files: { name: string; url: string }[] } | null
+}
+interface ModuleRow {
+  id?: string
+  course_id: string
+  title_ky: string
+  title_ru: string
+  required_level: number
+  lessons: LessonRow[]
+}
+interface CourseFullRow {
+  course: CourseRow
+  tariffs: TariffRow[]
+  modules: ModuleRow[]
+}
+
+const lines = (a: string[]) => a.join('\n')
+const unlines = (s: string) => s.split('\n').map((x) => x.trim()).filter(Boolean)
+
+function Courses({ courses, reloadCourses }: { courses: { id: string; title_ky: string; published: boolean }[]; reloadCourses: () => void }) {
+  const [id, setId] = useState<string | null>(courses[0]?.id ?? null)
+  const [data, setData] = useState<CourseFullRow | null>(null)
+  const [lesson, setLesson] = useState<LessonRow | null>(null)
+  useEffect(() => {
+    if (!id && courses[0]) setId(courses[0].id)
+  }, [courses, id])
+  const load = useCallback(() => {
+    if (!id) return
+    apiGet<CourseFullRow>(`view=course&id=${encodeURIComponent(id)}`).then(setData)
+  }, [id])
+  useEffect(load, [load])
+
+  const newCourse = async () => {
+    const nid = await askText('Жаңы курс', 'ID — латынча, мисалы: montaj-pro', '')
+    if (!nid) return
+    const j = await apiPost({ action: 'course.save', course: { id: nid, title_ky: nid, published: false, sort: courses.length + 1 } })
+    if (j.ok) {
+      reloadCourses()
+      setId(j.id ?? nid)
+    }
+  }
+
+  if (lesson) return <LessonEditor lesson={lesson} onClose={(changed) => (setLesson(null), changed && load())} />
+
+  return (
+    <div className="grid gap-4">
+      <div className="flex flex-wrap gap-2">
+        {courses.map((c) => (
+          <button key={c.id} type="button" onClick={() => setId(c.id)} className={id === c.id ? btnMain : btnGhost}>
+            {c.title_ky} {!c.published && <span className="text-[11px] opacity-70">(жашыруун)</span>}
+          </button>
+        ))}
+        <button type="button" onClick={newCourse} className={btnGhost}>
+          + Жаңы курс
+        </button>
+      </div>
+      {!data ? (
+        <p className="text-ink-muted">Жүктөлүүдө…</p>
+      ) : (
+        <>
+          <CourseInfo key={`c-${data.course.id}`} c={data.course} onSaved={() => (load(), reloadCourses())} />
+          <TariffsEditor key={`t-${data.course.id}`} courseId={data.course.id} tariffs={data.tariffs} onSaved={load} />
+          <ModulesEditor courseId={data.course.id} modules={data.modules} onSaved={load} onLesson={setLesson} />
+        </>
+      )}
+    </div>
+  )
+}
+
+function Section({ title, hint, children, right }: { title: string; hint?: string; children: ReactNode; right?: ReactNode }) {
+  return (
+    <Card className="p-4 sm:p-5">
+      <div className="mb-4 flex items-start justify-between gap-3">
+        <div>
+          <p className="font-serif text-[20px] font-bold">{title}</p>
+          {hint && <p className="mt-0.5 text-[13px] text-ink-muted">{hint}</p>}
+        </div>
+        {right}
+      </div>
+      {children}
+    </Card>
+  )
+}
+
+function CourseInfo({ c, onSaved }: { c: CourseRow; onSaved: () => void }) {
+  const [f, setF] = useState({ ...c, hk: lines(c.highlights_ky), hr: lines(c.highlights_ru) })
+  const [busy, setBusy] = useState(false)
+  const set = (k: string, val: unknown) => setF((x) => ({ ...x, [k]: val }))
+  const save = async () => {
+    setBusy(true)
+    const j = await apiPost({ action: 'course.save', course: { ...f, highlights_ky: unlines(f.hk), highlights_ru: unlines(f.hr) } })
+    setBusy(false)
+    if (j.ok) onSaved()
+  }
+  return (
+    <Section
+      title="Курс"
+      hint="Карточкада көрүнгөн маалымат"
+      right={
+        <label className="flex cursor-pointer items-center gap-2 text-[14px] font-semibold">
+          <input type="checkbox" checked={f.published} onChange={(e) => set('published', e.target.checked)} className="size-5 accent-[var(--color-accent)]" />
+          Сайтта көрүнөт
+        </label>
+      }
+    >
+      <div className="grid gap-3 md:grid-cols-2">
+        <Field label="Аталышы (KY)">
+          <input className={input} value={f.title_ky} onChange={(e) => set('title_ky', e.target.value)} />
+        </Field>
+        <Field label="Название (RU)">
+          <input className={input} value={f.title_ru} onChange={(e) => set('title_ru', e.target.value)} />
+        </Field>
+        <Field label="Кыска сүрөттөмө (KY)">
+          <textarea className={`${input} min-h-24 py-2`} value={f.description_ky} onChange={(e) => set('description_ky', e.target.value)} />
+        </Field>
+        <Field label="Описание (RU)">
+          <textarea className={`${input} min-h-24 py-2`} value={f.description_ru} onChange={(e) => set('description_ru', e.target.value)} />
+        </Field>
+        <Field label="Эмнелерди үйрөнөсүз (ар бири жаңы саптан)">
+          <textarea className={`${input} min-h-36 py-2`} value={f.hk} onChange={(e) => set('hk', e.target.value)} />
+        </Field>
+        <Field label="Что будем изучать (каждый с новой строки)">
+          <textarea className={`${input} min-h-36 py-2`} value={f.hr} onChange={(e) => set('hr', e.target.value)} />
+        </Field>
+        <Field label="Обложка (https://… сүрөт шилтемеси, милдеттүү эмес)">
+          <input className={input} value={f.cover_url ?? ''} onChange={(e) => set('cover_url', e.target.value)} />
+        </Field>
+      </div>
+      <div className="mt-4 flex justify-end">
+        <button type="button" disabled={busy} onClick={save} className={btnMain}>
+          Сактоо
+        </button>
+      </div>
+    </Section>
+  )
+}
+
+function TariffsEditor({ courseId, tariffs, onSaved }: { courseId: string; tariffs: TariffRow[]; onSaved: () => void }) {
+  const add = async () => {
+    const level = Math.max(0, ...tariffs.map((t) => t.level)) + 1
+    const j = await apiPost({ action: 'tariff.save', tariff: { course_id: courseId, level, title_ky: `Тариф ${level}`, price_som: 0, active: false } })
+    if (j.ok) onSaved()
+  }
+  return (
+    <Section
+      title="Тарифтер"
+      hint="Деңгээл 1 — негизги. Жогорку деңгээл кошумча модулдарды ачат."
+      right={
+        <button type="button" onClick={add} className={btnGhost}>
+          + Тариф
+        </button>
+      }
+    >
+      <div className="grid gap-3">
+        {tariffs.map((t) => (
+          <TariffForm key={t.id} t={t} onSaved={onSaved} />
+        ))}
+      </div>
+    </Section>
+  )
+}
+
+function TariffForm({ t, onSaved }: { t: TariffRow; onSaved: () => void }) {
+  const [f, setF] = useState({ ...t, fk: lines(t.features_ky), fr: lines(t.features_ru) })
+  const set = (k: string, val: unknown) => setF((x) => ({ ...x, [k]: val }))
+  const save = async () => {
+    const j = await apiPost({ action: 'tariff.save', tariff: { ...f, features_ky: unlines(f.fk), features_ru: unlines(f.fr) } })
+    if (j.ok) onSaved()
+  }
+  const del = async () => {
+    if (!(await ask('Тарифти өчүрүү', `«${t.title_ky}» өчүрүлөт.`, 'Өчүрүү', true))) return
+    const j = await apiPost({ action: 'tariff.delete', id: t.id })
+    if (j.ok) onSaved()
+  }
+  return (
+    <div className="rounded-xl border border-line bg-bg-soft/50 p-3">
+      <div className="grid gap-2 sm:grid-cols-[70px_1fr_1fr_110px_110px]">
+        <Field label="Деңгээл">
+          <input className={input} type="number" min={1} max={9} value={f.level} onChange={(e) => set('level', Number(e.target.value))} />
+        </Field>
+        <Field label="Аталышы KY">
+          <input className={input} value={f.title_ky} onChange={(e) => set('title_ky', e.target.value)} />
+        </Field>
+        <Field label="Название RU">
+          <input className={input} value={f.title_ru} onChange={(e) => set('title_ru', e.target.value)} />
+        </Field>
+        <Field label="Баасы, сом">
+          <input className={input} type="number" min={0} value={f.price_som} onChange={(e) => set('price_som', Number(e.target.value))} />
+        </Field>
+        <Field label="Эски баа">
+          <input className={input} type="number" min={0} value={f.old_price_som ?? ''} onChange={(e) => set('old_price_som', e.target.value === '' ? null : Number(e.target.value))} />
+        </Field>
+      </div>
+      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+        <Field label="Эмне кирет (KY, саптан)">
+          <textarea className={`${input} min-h-20 py-2`} value={f.fk} onChange={(e) => set('fk', e.target.value)} />
+        </Field>
+        <Field label="Что входит (RU, по строке)">
+          <textarea className={`${input} min-h-20 py-2`} value={f.fr} onChange={(e) => set('fr', e.target.value)} />
+        </Field>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <label className="flex items-center gap-2 text-[14px]">
+          <input type="checkbox" checked={f.active} onChange={(e) => set('active', e.target.checked)} className="size-5" /> Сатыкта (активдүү)
+        </label>
+        <div className="flex gap-2">
+          <button type="button" onClick={del} className={`${btnGhost} text-[13px]`}>
+            Өчүрүү
+          </button>
+          <button type="button" onClick={save} className={btnMain}>
+            Сактоо
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function ModulesEditor({ courseId, modules, onSaved, onLesson }: { courseId: string; modules: ModuleRow[]; onSaved: () => void; onLesson: (l: LessonRow) => void }) {
+  const add = async () => {
+    const title = await askText('Жаңы модуль', 'Модулдун аталышы (KY)', '')
+    if (!title) return
+    const j = await apiPost({ action: 'module.save', module: { course_id: courseId, title_ky: title, required_level: 1 } })
+    if (j.ok) onSaved()
+  }
+  return (
+    <Section
+      title="Программа"
+      hint="Модулдар жана сабактар. Тартибин ↑ ↓ менен өзгөрт."
+      right={
+        <button type="button" onClick={add} className={btnGhost}>
+          + Модуль
+        </button>
+      }
+    >
+      <div className="grid gap-3">
+        {modules.map((m, i) => (
+          <ModuleCard key={m.id} m={m} index={i} total={modules.length} onSaved={onSaved} onLesson={onLesson} />
+        ))}
+        {modules.length === 0 && <p className="text-ink-muted">Азырынча модуль жок. «+ Модуль» бас.</p>}
+      </div>
+    </Section>
+  )
+}
+
+function ModuleCard({ m, index, total, onSaved, onLesson }: { m: ModuleRow; index: number; total: number; onSaved: () => void; onLesson: (l: LessonRow) => void }) {
+  const [f, setF] = useState({ title_ky: m.title_ky, title_ru: m.title_ru, required_level: m.required_level })
+  const dirty = f.title_ky !== m.title_ky || f.title_ru !== m.title_ru || f.required_level !== m.required_level
+  const save = async () => {
+    const j = await apiPost({ action: 'module.save', module: { id: m.id, course_id: m.course_id, ...f } })
+    if (j.ok) onSaved()
+  }
+  const move = async (table: 'modules' | 'lessons', id: string | undefined, dir: number) => {
+    const j = await apiPost({ action: 'move', table, id, dir })
+    if (j.ok) onSaved()
+  }
+  const del = async () => {
+    if (!(await ask('Модулду өчүрүү', `«${m.title_ky}» жана анын бардык сабактары өчүрүлөт.`, 'Өчүрүү', true))) return
+    const j = await apiPost({ action: 'module.delete', id: m.id })
+    if (j.ok) onSaved()
+  }
+  const newLesson = () =>
+    onLesson({ module_id: m.id!, title_ky: '', title_ru: '', duration_min: null, is_free_preview: false, published: true, content: null })
+
+  return (
+    <div className="rounded-xl border border-line bg-bg-soft/50 p-3">
+      <div className="flex flex-wrap items-end gap-2">
+        <span className="pb-2 font-serif text-[18px] font-bold text-accent">{index + 1}.</span>
+        <div className="min-w-[180px] flex-1">
+          <Field label="Модуль KY">
+            <input className={input} value={f.title_ky} onChange={(e) => setF({ ...f, title_ky: e.target.value })} />
+          </Field>
+        </div>
+        <div className="min-w-[180px] flex-1">
+          <Field label="Модуль RU">
+            <input className={input} value={f.title_ru} onChange={(e) => setF({ ...f, title_ru: e.target.value })} />
+          </Field>
+        </div>
+        <div className="w-28">
+          <Field label="Тариф деңг.">
+            <input className={input} type="number" min={1} max={9} value={f.required_level} onChange={(e) => setF({ ...f, required_level: Number(e.target.value) })} />
+          </Field>
+        </div>
+        <div className="flex gap-1">
+          <button type="button" disabled={index === 0} onClick={() => move('modules', m.id, -1)} className={`${btnGhost} px-3`} aria-label="Жогору">
+            ↑
+          </button>
+          <button type="button" disabled={index === total - 1} onClick={() => move('modules', m.id, 1)} className={`${btnGhost} px-3`} aria-label="Ылдый">
+            ↓
+          </button>
+          {dirty && (
+            <button type="button" onClick={save} className={btnMain}>
+              Сактоо
+            </button>
+          )}
+          <button type="button" onClick={del} className={`${btnGhost} px-3`} aria-label="Өчүрүү">
+            🗑
+          </button>
+        </div>
+      </div>
+      <ul className="mt-3 grid gap-1.5">
+        {m.lessons.map((l, j) => (
+          <li key={l.id} className="flex items-center gap-2 rounded-lg bg-surface px-3 py-2">
+            <span className="w-6 text-[13px] text-ink-muted">{j + 1}</span>
+            <button type="button" onClick={() => onLesson(l)} className="min-w-0 flex-1 truncate text-left text-[14px] font-semibold hover:text-accent">
+              {l.title_ky || '(аталышсыз)'}
+            </button>
+            {l.is_free_preview && <span className="rounded-full bg-accent/15 px-2 text-[11px] font-semibold text-accent">бекер</span>}
+            {!l.published && <span className="rounded-full bg-bg-soft px-2 text-[11px] text-ink-muted">жашыруун</span>}
+            {l.content?.video_id ? <span title="Видео бар">🎬</span> : <span title="Видео жок" className="opacity-40">🎬</span>}
+            <button type="button" disabled={j === 0} onClick={() => move('lessons', l.id, -1)} className="px-1.5 text-ink-muted hover:text-ink disabled:opacity-30">
+              ↑
+            </button>
+            <button type="button" disabled={j === m.lessons.length - 1} onClick={() => move('lessons', l.id, 1)} className="px-1.5 text-ink-muted hover:text-ink disabled:opacity-30">
+              ↓
+            </button>
+          </li>
+        ))}
+      </ul>
+      <button type="button" onClick={newLesson} className={`${btnGhost} mt-2 min-h-9 text-[13px]`}>
+        + Сабак
+      </button>
+    </div>
+  )
+}
+
+function LessonEditor({ lesson, onClose }: { lesson: LessonRow; onClose: (changed: boolean) => void }) {
+  const c = lesson.content
+  const [f, setF] = useState({
+    title_ky: lesson.title_ky,
+    title_ru: lesson.title_ru,
+    duration_min: lesson.duration_min ?? '',
+    is_free_preview: lesson.is_free_preview,
+    published: lesson.published,
+    body_ky: c?.body_ky ?? '',
+    body_ru: c?.body_ru ?? '',
+    video_id: c?.video_id ?? '',
+    video_provider: c?.video_provider ?? 'bunny',
+    files: (c?.files ?? []).map((x) => `${x.name} | ${x.url}`).join('\n'),
+  })
+  const [busy, setBusy] = useState(false)
+  const set = (k: string, val: unknown) => setF((x) => ({ ...x, [k]: val }))
+  const save = async () => {
+    if (!f.title_ky.trim()) return notify('Сабактын аталышын жаз')
+    setBusy(true)
+    const files = unlines(f.files).map((line) => {
+      const [name, url] = line.split('|').map((x) => x.trim())
+      return { name, url }
+    })
+    const j = await apiPost({
+      action: 'lesson.save',
+      lesson: { id: lesson.id, module_id: lesson.module_id, title_ky: f.title_ky, title_ru: f.title_ru, duration_min: f.duration_min, is_free_preview: f.is_free_preview, published: f.published },
+      content: { body_ky: f.body_ky, body_ru: f.body_ru, video_id: f.video_id, video_provider: f.video_provider, files },
+    })
+    setBusy(false)
+    if (j.ok) onClose(true)
+  }
+  const del = async () => {
+    if (!lesson.id || !(await ask('Сабакты өчүрүү', 'Бул сабак биротоло өчүрүлөт.', 'Өчүрүү', true))) return
+    const j = await apiPost({ action: 'lesson.delete', id: lesson.id })
+    if (j.ok) onClose(true)
+  }
+  return (
+    <Section
+      title={lesson.id ? 'Сабакты түзөтүү' : 'Жаңы сабак'}
+      right={
+        <button type="button" onClick={() => onClose(false)} className={btnGhost}>
+          ← Артка
+        </button>
+      }
+    >
+      <div className="grid gap-3 md:grid-cols-2">
+        <Field label="Аталышы (KY)">
+          <input className={input} value={f.title_ky} onChange={(e) => set('title_ky', e.target.value)} />
+        </Field>
+        <Field label="Название (RU)">
+          <input className={input} value={f.title_ru} onChange={(e) => set('title_ru', e.target.value)} />
+        </Field>
+        <Field label="Видео">
+          <div className="flex gap-2">
+            <select className={`${input} w-32`} value={f.video_provider} onChange={(e) => set('video_provider', e.target.value)}>
+              <option value="bunny">Bunny</option>
+              <option value="youtube">YouTube</option>
+            </select>
+            <input
+              className={input}
+              placeholder={f.video_provider === 'bunny' ? 'Video ID (Bunny → видео → ID)' : 'YouTube ID (v= кийинки бөлүгү)'}
+              value={f.video_id}
+              onChange={(e) => set('video_id', e.target.value)}
+            />
+          </div>
+        </Field>
+        <div className="flex flex-wrap items-end gap-4">
+          <Field label="Узактыгы, мүн">
+            <input className={`${input} w-24`} type="number" min={0} value={f.duration_min} onChange={(e) => set('duration_min', e.target.value)} />
+          </Field>
+          <label className="flex min-h-10 items-center gap-2 text-[14px]">
+            <input type="checkbox" checked={f.is_free_preview} onChange={(e) => set('is_free_preview', e.target.checked)} className="size-5" /> Бекер (баарына)
+          </label>
+          <label className="flex min-h-10 items-center gap-2 text-[14px]">
+            <input type="checkbox" checked={f.published} onChange={(e) => set('published', e.target.checked)} className="size-5" /> Көрүнөт
+          </label>
+        </div>
+        <Field label="Текст (KY) — # аталыш, - тизме, **калың**, [шилтеме](https://…)">
+          <textarea className={`${input} min-h-64 py-2 font-mono text-[13px]`} value={f.body_ky} onChange={(e) => set('body_ky', e.target.value)} />
+        </Field>
+        <Field label="Текст (RU)">
+          <textarea className={`${input} min-h-64 py-2 font-mono text-[13px]`} value={f.body_ru} onChange={(e) => set('body_ru', e.target.value)} />
+        </Field>
+        <Field label="Файлдар: ар бир сапта «Аты | https://шилтеме»">
+          <textarea className={`${input} min-h-20 py-2 font-mono text-[13px]`} value={f.files} onChange={(e) => set('files', e.target.value)} />
+        </Field>
+      </div>
+      <div className="mt-4 flex justify-between gap-2">
+        {lesson.id ? (
+          <button type="button" onClick={del} className={btnGhost}>
+            Өчүрүү
+          </button>
+        ) : (
+          <span />
+        )}
+        <button type="button" disabled={busy} onClick={save} className={btnMain}>
+          Сактоо
+        </button>
+      </div>
+    </Section>
+  )
+}
+
+/* ── Панель ──────────────────────────────────────────── */
+type Tab = 'payments' | 'students' | 'courses' | 'chats'
+const TABS: { id: Tab; label: string; icon: string }[] = [
+  { id: 'payments', label: 'Төлөмдөр', icon: '🧾' },
+  { id: 'students', label: 'Окуучулар', icon: '👥' },
+  { id: 'courses', label: 'Курстар', icon: '📚' },
+  { id: 'chats', label: 'Чаттар', icon: '💬' },
+]
 
 export function Admin() {
   const { ready, session, profile, signIn } = useAuth()
-  const [status, setStatus] = useState<'pending' | 'approved' | 'rejected' | 'all'>('pending')
-  const [rows, setRows] = useState<Row[] | null>(null)
+  const [tab, setTab] = useState<Tab>('payments')
+  const [stats, setStats] = useState<Stats | null>(null)
+  const [courses, setCourses] = useState<{ id: string; title_ky: string; published: boolean }[]>([])
   const [err, setErr] = useState('')
-  const [busy, setBusy] = useState<string | null>(null)
-  useTitle('Админка')
+  useTitle('Башкаруу')
 
-  const load = useCallback(async () => {
-    setErr('')
-    const res = await authedFetch(`/api/admin?status=${status}`)
-    if (!res.ok) {
-      setErr(res.status === 403 ? 'Админ укугу жок.' : res.status === 503 ? 'Сервер жөндөлө элек (SUPABASE_SECRET_KEY).' : `Ката: ${res.status}`)
-      setRows([])
-      return
-    }
-    setRows(((await res.json()) as { payments: Row[] }).payments)
-  }, [status])
-
+  const loadStats = useCallback(() => {
+    apiGet<Stats>('view=stats')
+      .then(setStats)
+      .catch((e: Error) => setErr(e.message === '403' ? 'Админ укугу жок.' : e.message === '503' ? 'Сервер жөндөлө элек.' : `Ката: ${e.message}`))
+  }, [])
+  const loadCourses = useCallback(() => {
+    apiGet<{ courses: typeof courses }>('view=courses').then((j) => setCourses(j.courses))
+  }, [])
   useEffect(() => {
-    if (session) load()
-  }, [session, load])
-
-  const act = async (id: string, action: 'approve' | 'reject') => {
-    let reason: string | undefined
-    if (action === 'reject') {
-      const r = window.prompt('Себеби (колдонуучуга көрүнөт):', 'Төлөм банкта табылган жок')
-      if (r === null) return
-      reason = r
-    } else if (!window.confirm('Төлөм банкта бар экенин текшердиңизби? Курс ачылат.')) return
-    setBusy(id)
-    const res = await authedFetch('/api/admin', { method: 'POST', body: JSON.stringify({ paymentId: id, action, reason }) })
-    setBusy(null)
-    if (!res.ok) window.alert(`Ката: ${res.status}`)
-    load()
-  }
+    if (session && profile?.is_admin) {
+      loadStats()
+      loadCourses()
+    }
+  }, [session, profile, loadStats, loadCourses])
 
   if (!ready) return null
   if (!session)
     return (
-      <main className="mx-auto max-w-3xl px-4 py-16 text-center">
-        <button type="button" onClick={() => signIn('/admin')} className="min-h-12 rounded-full bg-accent px-7 font-semibold text-white">
+      <main className="mx-auto max-w-md px-4 py-24 text-center">
+        <button type="button" onClick={() => signIn(ADMIN_PATH)} className={`${btnMain} min-h-12 px-7`}>
           Google менен кирүү
         </button>
       </main>
     )
-  if (profile && !profile.is_admin) return <main className="mx-auto max-w-3xl px-4 py-16 text-center text-ink-muted">Бул бет админ үчүн гана.</main>
+  if (!profile) return <main className="py-24 text-center text-ink-muted">…</main>
+  if (!profile.is_admin) return <main className="mx-auto max-w-md px-4 py-24 text-center text-ink-muted">Бет табылган жок.</main>
 
   return (
-    <main className="mx-auto max-w-5xl px-4 pt-6 pb-20 sm:px-6 md:pt-10">
-      <PageHead kicker="Админка" title="Төлөмдөр" />
-      <div className="mt-6 flex flex-wrap gap-2">
-        {(['pending', 'approved', 'rejected', 'all'] as const).map((s) => (
-          <button
-            key={s}
-            type="button"
-            onClick={() => setStatus(s)}
-            className={`min-h-10 rounded-full px-4 text-[14px] font-semibold ${status === s ? 'bg-accent text-white' : 'border border-line bg-surface'}`}
-          >
-            {{ pending: 'Текшерүүдө', approved: 'Бекитилген', rejected: 'Четке кагылган', all: 'Баары' }[s]}
-          </button>
-        ))}
-        <button type="button" onClick={load} className="min-h-10 rounded-full border border-line px-4 text-[14px]">
-          ↻
+    <main className="mx-auto max-w-7xl px-4 pt-6 pb-28 sm:px-6 md:pt-8">
+      <DialogHost />
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-[12px] font-semibold tracking-[0.18em] text-accent uppercase">Башкаруу</p>
+          <h1 className="font-serif text-3xl font-bold tracking-tight">{TABS.find((t) => t.id === tab)?.label}</h1>
+        </div>
+        <button type="button" onClick={() => (loadStats(), loadCourses())} className={btnGhost}>
+          ↻ Жаңыртуу
         </button>
       </div>
-      {err && <p className="mt-6 rounded-2xl bg-bg-soft p-4">{err}</p>}
-      {rows === null ? (
-        <p className="mt-8 text-ink-muted">…</p>
-      ) : rows.length === 0 ? (
-        <p className="mt-8 text-ink-muted">Бош.</p>
-      ) : (
-        <div className="mt-8 grid gap-5">
-          {rows.map((r) => (
-            <article key={r.id} className="grid gap-5 rounded-3xl border border-line bg-surface p-5 md:grid-cols-[220px_1fr]">
-              {r.receipt_url ? (
-                <a href={r.receipt_url} target="_blank" rel="noopener">
-                  <img src={r.receipt_url} alt="Чек" className="max-h-[420px] w-full rounded-xl border border-line object-contain" />
-                </a>
-              ) : (
-                <div className="grid h-40 place-items-center rounded-xl bg-bg-soft text-ink-muted">чек жок</div>
+      {err && <p className="mt-4 rounded-xl bg-bg-soft p-3">{err}</p>}
+      <div className="mt-5">
+        <StatsBar stats={stats} />
+      </div>
+      <div className="mt-6 grid gap-6 md:grid-cols-[200px_minmax(0,1fr)]">
+        <nav className="fixed inset-x-0 bottom-0 z-[49] flex border-t border-line bg-bg/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:static md:z-auto md:flex-col md:gap-1 md:border-0 md:bg-transparent md:pb-0 md:backdrop-blur-none">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              aria-current={tab === t.id ? 'page' : undefined}
+              className={`flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[11.5px] font-semibold md:min-h-11 md:flex-none md:flex-row md:justify-start md:gap-2.5 md:rounded-xl md:px-3 md:text-[14.5px] ${
+                tab === t.id ? 'text-accent md:bg-surface md:ring-1 md:ring-line' : 'text-ink-muted hover:text-ink'
+              }`}
+            >
+              <span className="text-[18px] md:text-[16px]">{t.icon}</span>
+              {t.label}
+              {t.id === 'payments' && (stats?.pending ?? 0) > 0 && (
+                <span className="rounded-full bg-accent px-1.5 text-[11px] leading-[18px] text-white md:ml-auto">{stats?.pending}</span>
               )}
-              <div>
-                <div className="flex items-center gap-3">
-                  {r.profile?.avatar_url && <img src={r.profile.avatar_url} alt="" className="size-10 rounded-full" referrerPolicy="no-referrer" />}
-                  <div>
-                    <p className="font-semibold">{r.profile?.full_name ?? '—'}</p>
-                    <p className="text-[14px] text-ink-muted">{r.profile?.email}</p>
-                  </div>
-                </div>
-                <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[15px]">
-                  <dt className="text-ink-muted">Курс</dt>
-                  <dd>
-                    {r.course_id} · {r.tariff?.title_ky}
-                  </dd>
-                  <dt className="text-ink-muted">Күтүлгөн</dt>
-                  <dd className="font-semibold">{som(r.amount_expected)}</dd>
-                  <dt className="col-span-2 mt-2 text-[12.5px] font-semibold tracking-wide text-accent uppercase">ЖИ окуду — банктан текшер</dt>
-                  <dt className="text-ink-muted">Чекте</dt>
-                  <dd>
-                    {v(r.extracted?.amount)} {r.extracted?.currency ? v(r.extracted.currency) : ''}
-                  </dd>
-                  <dt className="text-ink-muted">Алуучу</dt>
-                  <dd>{v(r.extracted?.recipient)}</dd>
-                  <dt className="text-ink-muted">Жөнөтүүчү</dt>
-                  <dd>{v(r.extracted?.sender)}</dd>
-                  <dt className="text-ink-muted">Күнү</dt>
-                  <dd>{v(r.extracted?.date)}</dd>
-                  <dt className="text-ink-muted">Транзакция</dt>
-                  <dd className="break-all">{v(r.extracted?.txn_id)}</dd>
-                  <dt className="mt-2 text-ink-muted">Жиберилди</dt>
-                  <dd className="mt-2">{new Date(r.created_at).toLocaleString('ru-RU')}</dd>
-                </dl>
-                {r.ai_flags.length > 0 && (
-                  <ul className="mt-3 grid gap-1 text-[14px]">
-                    {r.ai_flags.map((f) => (
-                      <li key={f}>⚠️ {FLAG[f] ?? v(f)}</li>
-                    ))}
-                  </ul>
-                )}
-                {r.status === 'pending' ? (
-                  <div className="mt-5 flex flex-wrap gap-2">
-                    <button type="button" disabled={busy === r.id} onClick={() => act(r.id, 'approve')} className="min-h-11 rounded-full bg-accent px-6 font-semibold text-white disabled:opacity-50">
-                      ✓ Төлөдү — курсту ачуу
-                    </button>
-                    <button type="button" disabled={busy === r.id} onClick={() => act(r.id, 'reject')} className="min-h-11 rounded-full border border-line px-6 font-semibold disabled:opacity-50">
-                      Четке кагуу
-                    </button>
-                  </div>
-                ) : (
-                  <p className="mt-5 text-[14px] text-ink-muted">
-                    {r.status === 'approved' ? '✓ Бекитилген' : `✗ Четке кагылган${r.reject_reason ? `: ${r.reject_reason}` : ''}`}
-                  </p>
-                )}
-              </div>
-            </article>
+            </button>
           ))}
-        </div>
-      )}
+        </nav>
+        <section>
+          {tab === 'payments' && <Payments onChanged={loadStats} />}
+          {tab === 'students' && <Students courses={courses} onChanged={loadStats} />}
+          {tab === 'courses' && <Courses courses={courses} reloadCourses={loadCourses} />}
+          {tab === 'chats' && <Chats />}
+        </section>
+      </div>
     </main>
   )
 }
