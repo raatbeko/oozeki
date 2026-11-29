@@ -5,7 +5,6 @@ import { InstagramIcon, TelegramIcon, WhatsAppIcon } from './Logos'
 import { Tunduk } from './Tunduk'
 import { useLang, useTr } from '../i18n'
 import { MoreMenu, UserMenu, useMoreNav } from './Menus'
-import { MusicButton } from './Music'
 
 export function useNav() {
   const tr = useTr()
@@ -77,7 +76,6 @@ export function Header({ path }: { path: string }) {
         </nav>
         <div className="ml-auto flex items-center gap-2 md:ml-2">
           <LangSwitch />
-          <MusicButton />
           <UserMenu />
         </div>
       </div>
