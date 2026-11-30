@@ -59,19 +59,26 @@ export function useHighlights(course: Course) {
   return lang === 'ru' ? course.highlights_ru : course.highlights_ky
 }
 
-/** «Бонус: Аталышы — сүрөттөмө (14–17 мүн)» → бөлүктөр. Жөнөкөй пункт болсо bonus=false. */
+/** «[Бонус: ]Аталышы — сүрөттөмө | жыйынтык» → бөлүктөр. Сүрөттөмөнүн аягындагы (14–17 мүн) — убакыт.
+ *  Аталышта « — » болушу мүмкүн («Биринчи долбоор — сайт»), ошондуктан сүрөттөмө акыркы « — » белгисинен кийин башталат. */
 export function parseHighlight(h: string) {
   const m = /^Бонус:\s*(.+)$/i.exec(h.trim())
-  if (!m) return { bonus: false, title: h, desc: '', dur: '' }
-  let rest = m[1]
+  const [main, ...resultParts] = (m ? m[1] : h.trim()).split(' | ')
+  let rest = main
   let dur = ''
-  const d = /\s*\(([^()]+)\)\s*$/.exec(rest)
+  const d = m && /\s*\(([^()]+)\)\s*$/.exec(rest)
   if (d) {
     dur = d[1]
     rest = rest.slice(0, d.index)
   }
-  const [title, ...descParts] = rest.split(' — ')
-  return { bonus: true, title: title.trim(), desc: descParts.join(' — ').trim(), dur }
+  const cut = rest.lastIndexOf(' — ')
+  return {
+    bonus: !!m,
+    title: (cut < 0 ? rest : rest.slice(0, cut)).trim(),
+    desc: cut < 0 ? '' : rest.slice(cut + 3).trim(),
+    result: resultParts.join(' | ').trim(),
+    dur,
+  }
 }
 
 function BonusTag() {
@@ -125,7 +132,7 @@ export function CourseCard({ course, tariff }: { course: Course; tariff: Tariff 
             {highlights.slice(0, 4).map((h) => (
               <li key={h} className="flex gap-3 text-[15.5px] leading-snug">
                 <span className="mt-0.5 shrink-0 font-semibold text-accent">✓</span>
-                {h}
+                {parseHighlight(h).title}
               </li>
             ))}
           </ul>
@@ -286,7 +293,7 @@ export function CoursePage({ id }: { id: string }) {
           {highlights.length > 0 && (
             <section className="mt-10" aria-labelledby="learn">
               <h2 id="learn" className="font-serif text-2xl font-bold tracking-tight">
-                {tr('Эмнелерди үйрөнөсүз', 'Что будем изучать')}
+                {modules.length === 0 ? tr('Программа', 'Программа') : tr('Эмнелерди үйрөнөсүз', 'Что будем изучать')}
               </h2>
               <ol className="mt-4 grid">
                 {highlights.map((h, i) => {
@@ -294,18 +301,19 @@ export function CoursePage({ id }: { id: string }) {
                   return (
                     <li key={h} className="flex gap-4 border-b border-line py-3 text-[16px]">
                       <span className="w-6 shrink-0 font-serif font-bold text-accent">{String(i + 1).padStart(2, '0')}</span>
-                      {p.bonus ? (
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                            <BonusTag />
-                            <span className="font-semibold">{p.title}</span>
-                            {p.dur && <span className="ml-auto text-[13px] whitespace-nowrap text-ink-muted">{p.dur}</span>}
-                          </div>
-                          {p.desc && <p className="mt-1 text-[15px] leading-relaxed text-ink-muted">{p.desc}</p>}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          {p.bonus && <BonusTag />}
+                          <span className={p.desc ? 'font-semibold' : undefined}>{p.title}</span>
+                          {p.dur && <span className="ml-auto text-[13px] whitespace-nowrap text-ink-muted">{p.dur}</span>}
                         </div>
-                      ) : (
-                        h
-                      )}
+                        {p.desc && <p className="mt-1 text-[15px] leading-relaxed text-ink-muted">{p.desc}</p>}
+                        {p.result && (
+                          <p className="mt-1.5 text-[15px] leading-relaxed">
+                            <span className="font-semibold text-accent">{tr('Жыйынтыгы:', 'Результат:')}</span> {p.result}
+                          </p>
+                        )}
+                      </div>
                     </li>
                   )
                 })}
@@ -313,6 +321,7 @@ export function CoursePage({ id }: { id: string }) {
             </section>
           )}
 
+          {(modules.length > 0 || highlights.length === 0) && (
           <section className="mt-10" aria-labelledby="program">
             <h2 id="program" className="font-serif text-2xl font-bold tracking-tight">
               {tr('Программа', 'Программа')}
@@ -366,6 +375,7 @@ export function CoursePage({ id }: { id: string }) {
               </div>
             )}
           </section>
+          )}
         </div>
 
         {/* Оң жак: сатып алуу (телефондо — ылдый) */}

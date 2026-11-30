@@ -706,10 +706,10 @@ function CourseInfo({ c, onSaved }: { c: CourseRow; onSaved: () => void }) {
         <Field label="Описание (RU)">
           <textarea className={`${input} min-h-24 py-2`} value={f.description_ru} onChange={(e) => set('description_ru', e.target.value)} />
         </Field>
-        <Field label="Эмнелерди үйрөнөсүз (ар бири жаңы саптан)">
+        <Field label="Программа (KY): ар бир сабак жаңы саптан. Аталышы — сүрөттөмө | жыйынтык">
           <textarea className={`${input} min-h-36 py-2`} value={f.hk} onChange={(e) => set('hk', e.target.value)} />
         </Field>
-        <Field label="Что будем изучать (каждый с новой строки)">
+        <Field label="Программа (RU): каждый урок с новой строки. Название — описание | результат">
           <textarea className={`${input} min-h-36 py-2`} value={f.hr} onChange={(e) => set('hr', e.target.value)} />
         </Field>
         <Field label="Обложка (https://… сүрөт шилтемеси, милдеттүү эмес)">
