@@ -59,6 +59,26 @@ export function useHighlights(course: Course) {
   return lang === 'ru' ? course.highlights_ru : course.highlights_ky
 }
 
+/** «Бонус: Аталышы — сүрөттөмө (14–17 мүн)» → бөлүктөр. Жөнөкөй пункт болсо bonus=false. */
+export function parseHighlight(h: string) {
+  const m = /^Бонус:\s*(.+)$/i.exec(h.trim())
+  if (!m) return { bonus: false, title: h, desc: '', dur: '' }
+  let rest = m[1]
+  let dur = ''
+  const d = /\s*\(([^()]+)\)\s*$/.exec(rest)
+  if (d) {
+    dur = d[1]
+    rest = rest.slice(0, d.index)
+  }
+  const [title, ...descParts] = rest.split(' — ')
+  return { bonus: true, title: title.trim(), desc: descParts.join(' — ').trim(), dur }
+}
+
+function BonusTag() {
+  const tr = useTr()
+  return <span className="rounded bg-accent-soft px-1.5 py-0.5 text-[11px] font-semibold tracking-wide text-accent uppercase">{tr('Бонус', 'Бонус')}</span>
+}
+
 /** Сатып алуу блогу: эски баа, баа, «бир жолу · чек аркылуу», баскычтар. */
 function BuyBox({ course, tariff, owned, compact, children }: { course: Course; tariff: Tariff; owned?: boolean; compact?: boolean; children?: ReactNode }) {
   const tr = useTr()
@@ -110,11 +130,19 @@ export function CourseCard({ course, tariff }: { course: Course; tariff: Tariff 
             ))}
           </ul>
         )}
-        {highlights.length > 4 && (
-          <Link href={`/kurstar/${course.id}`} className="mt-4 inline-flex text-[15px] font-semibold text-accent hover:underline">
-            {tr(`Дагы ${highlights.length - 4} тема`, `Ещё ${highlights.length - 4} темы`)} →
-          </Link>
-        )}
+        {highlights.length > 4 &&
+          (() => {
+            const rest = highlights.slice(4)
+            const bonus = rest.filter((h) => parseHighlight(h).bonus).length
+            const topics = rest.length - bonus
+            const ky = [topics && `${topics} тема`, bonus && `${bonus} бонус сабак`].filter(Boolean).join(' + ')
+            const ru = [topics && `${topics} ${topics === 1 ? 'тема' : 'темы'}`, bonus && `${bonus} ${bonus === 1 ? 'бонус-урок' : 'бонус-урока'}`].filter(Boolean).join(' + ')
+            return (
+              <Link href={`/kurstar/${course.id}`} className="mt-4 inline-flex text-[15px] font-semibold text-accent hover:underline">
+                {tr(`Дагы ${ky}`, `Ещё ${ru}`)} →
+              </Link>
+            )
+          })()}
       </div>
       {tariff && <BuyBox course={course} tariff={tariff} />}
     </article>
@@ -219,7 +247,6 @@ export function CoursePage({ id }: { id: string }) {
   }, [id, session])
 
   const highlights = data ? (lang === 'ru' ? data.course.highlights_ru : data.course.highlights_ky) : []
-
   if (data === undefined) return <main className="mx-auto max-w-5xl px-4 py-16 text-ink-muted">…</main>
   if (data === null)
     return (
@@ -262,12 +289,26 @@ export function CoursePage({ id }: { id: string }) {
                 {tr('Эмнелерди үйрөнөсүз', 'Что будем изучать')}
               </h2>
               <ol className="mt-4 grid">
-                {highlights.map((h, i) => (
-                  <li key={h} className="flex gap-4 border-b border-line py-3 text-[16px]">
-                    <span className="w-6 shrink-0 font-serif font-bold text-accent">{String(i + 1).padStart(2, '0')}</span>
-                    {h}
-                  </li>
-                ))}
+                {highlights.map((h, i) => {
+                  const p = parseHighlight(h)
+                  return (
+                    <li key={h} className="flex gap-4 border-b border-line py-3 text-[16px]">
+                      <span className="w-6 shrink-0 font-serif font-bold text-accent">{String(i + 1).padStart(2, '0')}</span>
+                      {p.bonus ? (
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <BonusTag />
+                            <span className="font-semibold">{p.title}</span>
+                            {p.dur && <span className="ml-auto text-[13px] whitespace-nowrap text-ink-muted">{p.dur}</span>}
+                          </div>
+                          {p.desc && <p className="mt-1 text-[15px] leading-relaxed text-ink-muted">{p.desc}</p>}
+                        </div>
+                      ) : (
+                        h
+                      )}
+                    </li>
+                  )
+                })}
               </ol>
             </section>
           )}
