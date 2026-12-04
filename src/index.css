@@ -4,17 +4,17 @@
 
 @theme {
   /* Палитра «кийиз» — мурдагы Оозекидей: жылуу, жарык минимализм */
-  --color-bg: #faf8f3;
-  --color-bg-soft: #f2ede3;
+  --color-bg: #f4ecdd;
+  --color-bg-soft: #ebe0cc;
   --color-ink: #23201b;
-  --color-ink-muted: #7a736a;
-  --color-line: #e2dacb;
+  --color-ink-muted: #756c5f;
+  --color-line: #ddd0b8;
   --color-accent: #c2452f;
   --color-accent-soft: #f0d9d2;
   --color-blue: #3f6e80;
   --color-gold: #d6a441;
   --color-green: #7c8c5e;
-  --color-surface: #ffffff;
+  --color-surface: #fbf7ef;
   --color-code: #1f1b16;
   --color-claude: #d97757;
 
@@ -71,7 +71,7 @@ html {
 body {
   min-height: 100dvh;
   overflow-x: clip;
-  background: linear-gradient(180deg, #faf8f3 0%, #f7f2e8 70%, #f4eddf 100%);
+  background: linear-gradient(180deg, #f4ecdd 0%, #f0e6d4 70%, #ece0ca 100%);
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
 }
