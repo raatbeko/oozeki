@@ -70,6 +70,25 @@ export async function GET(request: Request): Promise<Response> {
     })
   }
 
+  // Finik: көңүл бурчу төлөмдөр (таблица али жок болсо — бош тизме)
+  if (view === 'finik') {
+    const { data } = await db
+      .from('finik_events')
+      .select('env,event_id,order_id,transaction_id,amount,result,created_at')
+      .in('result', ['unknown_order', 'amount_mismatch', 'account_missing', 'double_paid', 'already_open'])
+      .order('created_at', { ascending: false })
+      .limit(20)
+    const ids = [...new Set((data ?? []).map((e) => e.order_id as string))]
+    const { data: orders } = ids.length ? await db.from('finik_orders').select('id,user_id,amount').in('id', ids) : { data: [] }
+    const profiles = await profilesById(db, [...new Set((orders ?? []).map((o) => o.user_id as string))])
+    return json(200, {
+      events: (data ?? []).map((e) => {
+        const order = (orders ?? []).find((o) => o.id === e.order_id)
+        return { ...e, expected: order?.amount ?? null, profile: profiles.find((x) => x.id === order?.user_id) ?? null }
+      }),
+    })
+  }
+
   if (view === 'payments') {
     const status = q.get('status') ?? 'pending'
     let sel = db

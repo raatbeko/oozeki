@@ -45,6 +45,7 @@ interface PaymentRow {
   course_id: string
   amount_expected: number
   receipt_url: string | null
+  txn_id: string | null
   extracted: Record<string, unknown> | null
   ai_flags: string[]
   status: 'pending' | 'approved' | 'rejected' | 'cancelled'
@@ -151,6 +152,7 @@ function Payments({ onChanged }: { onChanged: () => void }) {
   const [head, ...rest] = rows ?? []
   return (
     <div className="grid gap-4">
+      <FinikIssues />
       <div className="flex flex-wrap gap-2">
         {(['pending', 'approved', 'rejected', 'all'] as const).map((s) => (
           <button key={s} type="button" onClick={() => setStatus(s)} className={status === s ? btnMain : btnGhost}>
@@ -185,6 +187,55 @@ function Payments({ onChanged }: { onChanged: () => void }) {
       )}
       <Pager page={page} hasMore={hasMore} onPage={setPage} />
     </div>
+  )
+}
+
+/* ── Finik: автор өзү карашы керек болгон төлөмдөр ───── */
+interface FinikEvent {
+  env: 'beta' | 'prod'
+  event_id: string
+  order_id: string
+  transaction_id: string
+  amount: number
+  expected: number | null
+  result: string
+  created_at: string
+  profile: Profile | null
+}
+const FINIK_RESULT: Record<string, string> = {
+  unknown_order: 'Белгисиз заказ',
+  amount_mismatch: 'Сумма дал келбейт, курс ачылган жок',
+  account_missing: 'Эсептин номери келген жок, курс ачылган жок',
+  double_paid: 'Бир заказ эки жолу төлөндү',
+  already_open: 'Курс мурунтан ачык болчу',
+}
+function FinikIssues() {
+  const [events, setEvents] = useState<FinikEvent[]>([])
+  useEffect(() => {
+    apiGet<{ events: FinikEvent[] }>('view=finik')
+      .then((j) => setEvents(j.events))
+      .catch(() => setEvents([]))
+  }, [])
+  if (!events.length) return null
+  return (
+    <Card className="border-accent/50 p-4">
+      <p className="font-semibold">⚠️ Finik: текшерүү керек</p>
+      <p className="mt-1 text-[13px] text-ink-muted">Finik кабинетинен транзакцияны таап текшериңиз. Бул тизме акыркы 20 окуяны сактайт.</p>
+      <ul className="mt-3 grid gap-2">
+        {events.map((e) => (
+          <li key={`${e.env}${e.event_id}`} className="border-t border-line pt-2 text-[14px]">
+            <p className="font-semibold">
+              {e.env === 'beta' ? '🧪 ' : ''}
+              {FINIK_RESULT[e.result] ?? e.result}
+            </p>
+            <p className="text-[13px] break-all text-ink-muted">
+              {e.profile?.full_name ?? e.profile?.email ?? '—'} · {som(Number(e.amount))}
+              {e.expected !== null && Number(e.amount) !== e.expected ? ` (күтүлгөнү ${som(e.expected)})` : ''} · {when(e.created_at)} · {e.transaction_id}
+            </p>
+          </li>
+        ))}
+      </ul>
+    </Card>
   )
 }
 
@@ -352,7 +403,7 @@ function PaymentLine({ p }: { p: PaymentRow }) {
           <img src={p.receipt_url} alt="Чек" className="size-12 rounded-lg object-cover" />
         </a>
       ) : (
-        <span className="size-12 rounded-lg bg-bg-soft" />
+        <span className="grid size-12 place-items-center rounded-lg bg-bg-soft text-[12px] font-semibold text-ink-muted">{p.txn_id?.startsWith('finik:') ? 'Finik' : ''}</span>
       )}
       <div className="min-w-0 flex-1">
         <p className="truncate text-[14px] font-semibold">{p.profile?.full_name ?? p.profile?.email ?? '—'}</p>

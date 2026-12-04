@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, navigate, useSearch, useTitle } from '../router'
 import { PageHead } from '../components/Layout'
 import { BackButton } from '../components/BackButton'
+import { FinikButton, FinikReturn } from '../components/FinikPay'
 import { useLang, useTr } from '../i18n'
 import { authedFetch, useAuth } from '../lib/auth'
 import { supabase } from '../lib/supabase'
@@ -136,7 +137,7 @@ interface ChatMsg {
 }
 
 /* ── Төлөм: тариф, QR жана жардамчы ────────────────────── */
-function PayPanel({ data, level, target, payments, onChanged }: { data: CourseFull; level: number; target: number; payments: Payment[]; onChanged: () => void }) {
+function PayPanel({ data, level, target, payments, online, onChanged }: { data: CourseFull; level: number; target: number; payments: Payment[]; online: boolean; onChanged: () => void }) {
   const tr = useTr()
   const { lang } = useLang()
   const { session } = useAuth()
@@ -276,6 +277,7 @@ function PayPanel({ data, level, target, payments, onChanged }: { data: CourseFu
           ))}
         </div>
       )}
+      {online && !pending && <FinikButton courseId={data.course.id} level={sel} amount={som(amount)} />}
       <div className="max-h-[70dvh] min-h-[360px] flex-1 space-y-3 overflow-y-auto p-5" aria-live="polite">
         {(
           <AssistantCard>
@@ -457,7 +459,9 @@ export function KabinetCourse({ id }: { id: string }) {
   const [data, setData] = useState<CourseFull | null | undefined>(undefined)
   const [level, setLevel] = useState(0)
   const [payments, setPayments] = useState<Payment[]>([])
-  const target = Number(useSearch().get('tariff') ?? 0)
+  const search = useSearch()
+  const target = Number(search.get('tariff') ?? 0)
+  const finikOrder = search.get('finik')
   const tt = (ky: string, ru: string) => (lang === 'ru' ? ru : ky)
   useTitle(data ? tt(data.course.title_ky, data.course.title_ru) : tr('Кабинет', 'Кабинет'))
 
@@ -499,7 +503,8 @@ export function KabinetCourse({ id }: { id: string }) {
         <NeedLogin />
       ) : (
         <>
-          {showPay && <PayPanel data={data} level={level} target={target} payments={payments} onChanged={refresh} />}
+          {finikOrder && <FinikReturn order={finikOrder} onPaid={refresh} />}
+          {showPay && <PayPanel data={data} level={level} target={target} payments={payments} online={!finikOrder} onChanged={refresh} />}
           {level > 0 && (
             <section className="mt-10 grid gap-4" aria-label={tr('Сабактар', 'Уроки')}>
               {data.modules.map((m, i) => (
