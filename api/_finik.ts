@@ -147,7 +147,11 @@ export async function createFinikPayment(cfg: FinikConfig, p: NewPayment, doFetc
     signal: AbortSignal.timeout(10_000),
   })
   const location = res.headers.get('location')
-  if (res.status !== 302 || !location) throw new Error(`finik_http_${res.status}`)
+  if (res.status !== 302 || !location) {
+    // Finik'тин ката текстин гана кошобуз (биздин ачкыч, кол тамга жок)
+    const detail = (await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300)
+    throw new Error(`finik_http_${res.status}${detail ? ` ${detail}` : ''}`)
+  }
   const url = new URL(location)
   if (url.protocol !== 'https:') throw new Error('finik_bad_location')
   return url.href
