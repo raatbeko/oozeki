@@ -43,10 +43,28 @@ ZwIDAQAB
 export function finikConfig(e: Record<string, string | undefined> = process.env): FinikConfig | null {
   const env = e.FINIK_ENV?.trim()
   const apiKey = e.FINIK_API_KEY?.trim()
-  const privateKey = e.FINIK_PRIVATE_PEM?.trim().replace(/\\n/g, '\n')
+  const privateKey = normalizePem(e.FINIK_PRIVATE_PEM)
   const accountId = e.FINIK_ACCOUNT_ID?.trim()
   if ((env !== 'beta' && env !== 'prod') || !apiKey || !privateKey || !accountId) return null
   return { env, apiKey, privateKey, accountId, site: (e.FINIK_SITE_URL?.trim() || 'https://oozeki.app').replace(/\/+$/, '') }
+}
+
+/**
+ * Vercel'ге көчүрүлгөн ачкыч көп учурда бузулуп калат: саптар бир сапка биригет, тырмакчалар, \n же \r калат.
+ * Башын, аягын жана base64 бөлүгүн бөлүп алып, PEM'ди кайра туура түзөт.
+ */
+export function normalizePem(raw: string | undefined): string | undefined {
+  const v = raw
+    ?.trim()
+    .replace(/^["']|["']$/g, '')
+    .replace(/\\r/g, '')
+    .replace(/\\n/g, '\n')
+    .replace(/\r/g, '')
+  if (!v) return undefined
+  const m = v.match(/-----BEGIN ([A-Z ]+)-----([\s\S]*?)-----END \1-----/)
+  if (!m) return v
+  const body = m[2].replace(/[^A-Za-z0-9+/=]/g, '')
+  return `-----BEGIN ${m[1]}-----\n${(body.match(/.{1,64}/g) ?? []).join('\n')}\n-----END ${m[1]}-----\n`
 }
 
 export const WEBHOOK_PATH = '/api/finik-callback'
