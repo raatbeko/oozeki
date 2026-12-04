@@ -57,7 +57,7 @@ export function useFinikBuy(): FinikBuy {
 type Phase = 'checking' | 'paid' | 'test' | 'review' | 'slow' | 'missing'
 
 /** Finik'тен кайткандан кийин: абалды серверден сурайт. Кайтып келүү өзү төлөм өттү дегенди билдирбейт. */
-export function FinikReturn({ order, onPaid }: { order: string; onPaid: () => void }) {
+export function FinikReturn({ order, onPaid, owned = false }: { order: string; onPaid: () => void; owned?: boolean }) {
   const tr = useTr()
   const [phase, setPhase] = useState<Phase>('checking')
   const [round, setRound] = useState(0)
@@ -99,13 +99,20 @@ export function FinikReturn({ order, onPaid }: { order: string; onPaid: () => vo
     }
   }, [order, round])
 
+  // Аяктаганда дарегинен ?finik алынат: баракты жаңыртканда кайра текшерилбесин
+  useEffect(() => {
+    if (phase === 'paid' || phase === 'test' || phase === 'missing') history.replaceState(history.state, '', window.location.pathname)
+  }, [phase])
+  // Заказ башка аккаунтка таандык, бирок курс бул аккаунтта ачык — коркутуучу кабар керек эмес
+  if (phase === 'missing' && owned) return null
+
   const text: Record<Phase, string> = {
     checking: tr('⏳ Төлөм текшерилип жатат…', '⏳ Проверяем оплату…'),
     paid: tr('🎉 Төлөм ырасталды, курс ачылды!', '🎉 Оплата подтверждена, курс открыт!'),
     test: tr('🧪 Сыноо төлөмү өттү. Курс ачылган жок.', '🧪 Тестовая оплата прошла. Курс не открыт.'),
     review: tr('Төлөмдү автор колго текшерет. Кайра төлөбөңүз.', 'Оплату проверит автор. Не платите повторно.'),
     slow: tr('Төлөм али ырастала элек. Акча кетсе, кайра төлөбөңүз: бир аздан кийин текшериңиз же авторго жазыңыз.', 'Оплата пока не подтверждена. Если деньги списались, не платите повторно: проверьте чуть позже или напишите автору.'),
-    missing: tr('Бул заказ табылган жок. Акча кетсе, авторго жазыңыз.', 'Этот заказ не найден. Если деньги списались, напишите автору.'),
+    missing: tr('Бул заказ сиздин аккаунтта табылган жок. Башка Google аккаунт менен төлөгөн болсоңуз, ошол аккаунт менен кириңиз. Акча кетсе, авторго жазыңыз.', 'Этот заказ не найден в вашем аккаунте. Если вы платили из другого Google-аккаунта, войдите в него. Если деньги списались, напишите автору.'),
   }
   return (
     <div role="status" className="mx-auto mt-6 flex max-w-2xl flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-bg-soft p-4 text-[15px]">

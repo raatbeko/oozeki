@@ -167,7 +167,7 @@ export function KabinetCourse({ id }: { id: string }) {
         <NeedLogin />
       ) : (
         <>
-          {finikOrder && <FinikReturn order={finikOrder} onPaid={refresh} />}
+          {finikOrder && <FinikReturn order={finikOrder} onPaid={refresh} owned={level > 0} />}
           {level > 0 && (
             <div className="mt-6">
               <PaidBadge />
