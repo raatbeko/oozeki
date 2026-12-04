@@ -67,6 +67,21 @@ export function normalizePem(raw: string | undefined): string | undefined {
   return `-----BEGIN ${m[1]}-----\n${(body.match(/.{1,64}/g) ?? []).join('\n')}\n-----END ${m[1]}-----\n`
 }
 
+/** Ачкычтын сырын ачпай, анын түрүн гана сүрөттөйт (логго жазуу үчүн). */
+export function pemShape(raw: string | undefined): string {
+  if (!raw) return 'empty'
+  const heads = [...raw.matchAll(/-----(BEGIN|END) ([A-Z ]+)-----/g)].map((m) => `${m[1]} ${m[2]}`)
+  return JSON.stringify({
+    len: raw.length,
+    lines: raw.split(/\r?\n/).length,
+    literalBackslashN: raw.includes('\\n'),
+    hasRealNewline: raw.includes('\n'),
+    quotes: /^["']|["']$/.test(raw.trim()),
+    heads,
+    otherChars: (raw.replace(/-----(BEGIN|END) [A-Z ]+-----/g, '').match(/[^A-Za-z0-9+/=\s]/g) ?? []).length,
+  })
+}
+
 export const WEBHOOK_PATH = '/api/finik-callback'
 
 type Json = Record<string, unknown>
