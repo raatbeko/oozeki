@@ -1,6 +1,6 @@
 // Finik Web SDK: кол тамга, төлөм түзүү жана webhook'ту текшерүү.
 // Расмий @mancho.devs/authorizer колдонулбайт: ал x-api-key менен телону логго жазат. Алгоритм ошол эле.
-import { createSign, createVerify } from 'node:crypto'
+import { createHash, createPublicKey, createSign, createVerify } from 'node:crypto'
 
 export type FinikEnv = 'beta' | 'prod'
 export interface FinikConfig {
@@ -80,6 +80,16 @@ export function pemShape(raw: string | undefined): string {
     heads,
     otherChars: (raw.replace(/-----(BEGIN|END) [A-Z ]+-----/g, '').match(/[^A-Za-z0-9+/=\s]/g) ?? []).length,
   })
+}
+
+/** Жабык ачкычтан чыккан ачык ачкычтын sha256 изи (12 белги). Сыр ачылбайт: кабинеттеги ачык ачкыч менен салыштыруу үчүн. */
+export function keyFingerprint(privateKey: string): string {
+  try {
+    const der = createPublicKey(privateKey).export({ type: 'spki', format: 'der' })
+    return createHash('sha256').update(der).digest('hex').slice(0, 12)
+  } catch (e) {
+    return `bad_key:${(e as Error).message.slice(0, 60)}`
+  }
 }
 
 export const WEBHOOK_PATH = '/api/finik-callback'

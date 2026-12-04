@@ -3,7 +3,7 @@
 // POST /api/finik-pay            → { url }           — төлөм барагынын дареги
 import { randomUUID } from 'node:crypto'
 import { adminClient, badOrigin, getUser, isAdmin, json } from './_supa.js'
-import { createFinikPayment, finikConfig, pemShape } from './_finik.js'
+import { createFinikPayment, finikConfig, keyFingerprint, pemShape } from './_finik.js'
 
 const TTL_MS = 30 * 60_000
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
@@ -98,6 +98,8 @@ export async function POST(request: Request): Promise<Response> {
   } catch (e) {
     console.error('finik create failed', e instanceof Error ? e.message : 'unknown')
     if (e instanceof Error && e.message.includes('DECODER')) console.error('finik key shape', pemShape(process.env.FINIK_PRIVATE_PEM))
+    if (e instanceof Error && e.message.includes('Permission Denied'))
+      console.error('finik key id', keyFingerprint(cfg.privateKey), 'acc', cfg.accountId.length, cfg.accountId.slice(0, 4), 'apikey', cfg.apiKey.length)
     // Таймаутта төлөм Finik'те түзүлүп калышы мүмкүн, ошондуктан заказ өчпөйт: webhook келсе, иштетилет
     await db.from('finik_orders').update({ status: 'failed' }).eq('id', id).eq('status', 'created')
     return json(502, { error: 'finik_unavailable' })
