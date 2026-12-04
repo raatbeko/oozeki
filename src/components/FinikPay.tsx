@@ -1,29 +1,28 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLang, useTr } from '../i18n'
-import { authedFetch } from '../lib/auth'
+import { authedFetch, useAuth } from '../lib/auth'
+import { navigate } from '../router'
 
-/** Онлайн-төлөм баскычы. Сервер «күйгүзүлгөн» дегенде гана көрүнөт — болбосо чек менен төлөм мурдагыдай. */
-export function FinikButton({ courseId, level, amount }: { courseId: string; level: number; amount: string }) {
+export interface FinikBuy {
+  buy: (courseId: string, level: number) => void
+  busy: boolean
+  err: string
+}
+
+/** «Сатып алуу» → дароо Finik'тин төлөм барагы. Кирбесе — Google, анан ушул курстун барагына кайтып, төлөм өзү башталат. */
+export function useFinikBuy(): FinikBuy {
   const tr = useTr()
   const { lang } = useLang()
-  const [state, setState] = useState({ enabled: false, test: false })
+  const { session, signIn } = useAuth()
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
 
-  useEffect(() => {
-    let alive = true
-    authedFetch('/api/finik-pay')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j: { enabled?: boolean; test?: boolean } | null) => alive && setState({ enabled: j?.enabled === true, test: j?.test === true }))
-      .catch(() => {})
-    return () => {
-      alive = false
+  const buy = async (courseId: string, level: number) => {
+    if (busy) return
+    if (!session) {
+      signIn(`/kurstar/${courseId}?buy=${level}`)
+      return
     }
-  }, [])
-
-  if (!state.enabled) return null
-
-  const pay = async () => {
     setBusy(true)
     setErr('')
     try {
@@ -33,14 +32,18 @@ export function FinikButton({ courseId, level, amount }: { courseId: string; lev
         window.location.assign(j.url) // busy күйүк калат: барак алмашып жатат
         return
       }
+      if (j.error === 'already_open') {
+        navigate(`/kabinet/${courseId}`)
+        return
+      }
       setErr(
         j.error === 'receipt_pending'
           ? tr('Сиздин чегиңиз текшерилип жатат. Кайра төлөбөңүз.', 'Ваш чек уже на проверке. Не платите повторно.')
-          : j.error === 'already_open'
-            ? tr('Бул курс сизде мурунтан ачык. Баракты жаңылаңыз.', 'Этот курс у вас уже открыт. Обновите страницу.')
-            : j.error === 'rate_limited'
-              ? tr('Өтө көп аракет. 10 мүнөттөн кийин кайра басыңыз.', 'Слишком много попыток. Попробуйте через 10 минут.')
-              : tr('Онлайн-төлөм азыр ачылган жок. Кийинчерээк кайра басыңыз же төмөндөгү QR менен төлөңүз.', 'Онлайн-оплата сейчас не открылась. Попробуйте позже или оплатите по QR ниже.'),
+          : j.error === 'rate_limited'
+            ? tr('Өтө көп аракет. 10 мүнөттөн кийин кайра басыңыз.', 'Слишком много попыток. Попробуйте через 10 минут.')
+            : j.error === 'test_mode' || j.error === 'not_configured'
+              ? tr('Онлайн-төлөм жакында ачылат.', 'Онлайн-оплата скоро откроется.')
+              : tr('Төлөм азыр ачылган жок. Бир аздан кийин кайра басыңыз.', 'Оплата сейчас не открылась. Попробуйте чуть позже.'),
       )
     } catch {
       setErr(tr('Байланыш жок. Интернетти текшериңиз.', 'Нет связи. Проверьте интернет.'))
@@ -48,27 +51,7 @@ export function FinikButton({ courseId, level, amount }: { courseId: string; lev
     setBusy(false)
   }
 
-  return (
-    <div className="border-b border-line p-5">
-      {state.test && (
-        <p className="mb-3 rounded-md bg-accent-soft px-3 py-2 text-[13px] font-semibold text-accent">
-          {tr('Сыноо режими: муну админ гана көрөт, курс ачылбайт.', 'Тестовый режим: видит только админ, курс не откроется.')}
-        </p>
-      )}
-      <button type="button" disabled={busy} onClick={pay} className="flex min-h-12 w-full items-center justify-center rounded-md bg-accent px-5 text-[16px] font-semibold text-white disabled:opacity-60">
-        {busy ? tr('Ачылып жатат…', 'Открываем…') : tr(`Онлайн төлөө · ${amount}`, `Оплатить онлайн · ${amount}`)}
-      </button>
-      <p className="mt-2 text-center text-[13px] text-ink-muted">
-        {tr('Банк тиркемеңизден төлөйсүз. Төлөм ырасталганда курс өзү ачылат.', 'Оплата через приложение вашего банка. После подтверждения курс откроется сам.')}
-      </p>
-      {err && (
-        <p role="alert" className="mt-3 text-[14px] text-accent">
-          {err}
-        </p>
-      )}
-      <p className="mt-4 text-center text-[13px] text-ink-muted">{tr('же төмөндөгү QR жана чек менен', 'или по QR ниже, с чеком')}</p>
-    </div>
-  )
+  return { buy, busy, err }
 }
 
 type Phase = 'checking' | 'paid' | 'test' | 'review' | 'slow' | 'missing'

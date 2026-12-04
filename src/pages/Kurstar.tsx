@@ -1,5 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react'
-import { Link, navigate, useTitle } from '../router'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Link, useSearch, useTitle } from '../router'
+import { useFinikBuy, type FinikBuy } from '../components/FinikPay'
 import { PageHead } from '../components/Layout'
 import { useLang, useTr } from '../i18n'
 import { useAuth } from '../lib/auth'
@@ -44,14 +45,6 @@ export function Price({ t, size = 'lg' }: { t: Tariff; size?: 'lg' | 'md' }) {
   )
 }
 
-export function useEnroll() {
-  const { session, signIn } = useAuth()
-  return (courseId: string, level: number) => {
-    const to = `/kabinet/${courseId}?tariff=${level}`
-    if (session) navigate(to)
-    else signIn(to)
-  }
-}
 
 /** «Эмнелерди үйрөнөсүз» — бир булак (courses.highlights): карточкада да, курстун барагында да. */
 export function useHighlights(course: Course) {
@@ -86,22 +79,43 @@ function BonusTag() {
   return <span className="rounded bg-accent-soft px-1.5 py-0.5 text-[11px] font-semibold tracking-wide text-accent uppercase">{tr('Бонус', 'Бонус')}</span>
 }
 
-/** Сатып алуу блогу: эски баа, баа, «бир жолу · чек аркылуу», баскычтар. */
-function BuyBox({ course, tariff, owned, compact, children }: { course: Course; tariff: Tariff; owned?: boolean; compact?: boolean; children?: ReactNode }) {
+/** «✓ Төлөнгөн» белгиси */
+export function PaidBadge() {
   const tr = useTr()
-  const enroll = useEnroll()
+  return <span className="inline-flex items-center gap-1 rounded bg-accent-soft px-2 py-1 text-[12px] font-semibold tracking-wide text-accent uppercase">✓ {tr('Төлөнгөн', 'Оплачено')}</span>
+}
+
+/** Сатып алуу блогу: баа, баскыч. Төлөм ушул жерден дароо Finik'ке өтөт. */
+function BuyBox({ course, tariff, owned, compact, pay, children }: { course: Course; tariff: Tariff; owned?: boolean; compact?: boolean; pay?: FinikBuy; children?: ReactNode }) {
+  const tr = useTr()
+  const own = useFinikBuy()
+  const p = pay ?? own
   return (
     <div className="flex flex-col gap-4 rounded-lg bg-bg-soft p-6">
-      <Price t={tariff} />
-      <p className="text-[14px] text-ink-muted">{tr('Бир жолу төлөйсүң · чек аркылуу', 'Оплата один раз · по чеку')}</p>
+      {owned ? (
+        <div>
+          <PaidBadge />
+          <p className="mt-3 text-[15px] text-ink-muted">{tr('Курс сизде ачык. Каалаган убакта көрө бериңиз.', 'Курс у вас открыт. Смотрите в любое время.')}</p>
+        </div>
+      ) : (
+        <>
+          <Price t={tariff} />
+          <p className="text-[14px] text-ink-muted">{tr('Бир жолу төлөйсүң · банк тиркемеси аркылуу · курс дароо ачылат', 'Оплата один раз · через банковское приложение · курс откроется сразу')}</p>
+        </>
+      )}
       {owned ? (
         <Link href={`/kabinet/${course.id}`} className={btnPrimary}>
           {tr('Курска өтүү', 'Перейти к курсу')} →
         </Link>
       ) : (
-        <button type="button" onClick={() => enroll(course.id, tariff.level)} className={btnPrimary}>
-          {tr('Курсту сатып алуу', 'Купить курс')}
+        <button type="button" disabled={p.busy} onClick={() => p.buy(course.id, tariff.level)} className={`${btnPrimary} disabled:opacity-60`}>
+          {p.busy ? tr('Төлөм ачылып жатат…', 'Открываем оплату…') : tr('Курсту сатып алуу', 'Купить курс')}
         </button>
+      )}
+      {p.err && (
+        <p role="alert" className="text-[14px] text-accent">
+          {p.err}
+        </p>
       )}
       {!compact && (
         <Link href={`/kurstar/${course.id}`} className={btnSecondary}>
@@ -160,9 +174,9 @@ export function CourseCard({ course, tariff }: { course: Course; tariff: Tariff 
 export function HowToBuy() {
   const tr = useTr()
   const steps = [
-    [tr('Төлө', 'Оплати'), tr('QR аркылуу каалаган банк тиркемесинен.', 'По QR из любого банковского приложения.')],
-    [tr('Чекти жүктө', 'Загрузи чек'), tr('Скриншотту кабинеттеги чатка жибер.', 'Отправь скриншот в чат кабинета.')],
-    [tr('Кабинеттен ач', 'Открой в кабинете'), tr('Автор текшерип, курсту ачат — адатта бир нече сааттын ичинде.', 'Автор проверит и откроет курс — обычно в течение нескольких часов.')],
+    [tr('«Сатып алуу» бас', 'Нажми «Купить»'), tr('Google аркылуу кирип, курстун барагынан.', 'Войди через Google — прямо на странице курса.')],
+    [tr('Төлө', 'Оплати'), tr('Каалаган банк тиркемесинен, QR же шилтеме аркылуу.', 'Из любого банковского приложения, по QR или ссылке.')],
+    [tr('Көрө бер', 'Смотри'), tr('Төлөм ырасталганда курс өзү ачылат — дароо.', 'После оплаты курс откроется сам — сразу.')],
   ]
   return (
     <section className="mt-14 border-t border-line pt-10" aria-labelledby="howto">
@@ -240,9 +254,11 @@ export function CoursePage({ id }: { id: string }) {
   const tr = useTr()
   const { lang } = useLang()
   const { session } = useAuth()
-  const enroll = useEnroll()
+  const pay = useFinikBuy()
+  const buyAfterLogin = Number(useSearch().get('buy') ?? 0)
   const [data, setData] = useState<CourseFull | null | undefined>(undefined)
-  const [level, setLevel] = useState(0)
+  const [level, setLevel] = useState<number | null>(null)
+  const autoBuy = useRef(false)
   useTitle(data ? (lang === 'ru' ? data.course.title_ru : data.course.title_ky) : tr('Курс', 'Курс'))
 
   useEffect(() => {
@@ -252,6 +268,13 @@ export function CoursePage({ id }: { id: string }) {
     if (session) myEnrollment(id).then((e) => setLevel(e?.level ?? 0))
     else setLevel(0)
   }, [id, session])
+  // Google'дан кайткандан кийин (?buy=1) — төлөм өзү башталат, эгер курс али ачык эмес болсо
+  useEffect(() => {
+    if (!buyAfterLogin || !session || level === null || autoBuy.current) return
+    autoBuy.current = true
+    history.replaceState(null, '', `/kurstar/${id}`)
+    if (level < buyAfterLogin) pay.buy(id, buyAfterLogin)
+  }, [buyAfterLogin, session, level, id, pay])
 
   const highlights = data ? (lang === 'ru' ? data.course.highlights_ru : data.course.highlights_ky) : []
   if (data === undefined) return <main className="mx-auto max-w-5xl px-4 py-16 text-ink-muted">…</main>
@@ -266,10 +289,12 @@ export function CoursePage({ id }: { id: string }) {
   const { course, tariffs, modules } = data
   const tt = (ky: string, ru: string) => (lang === 'ru' ? ru : ky)
   const base = tariffs[0]
+  const lvl = level ?? 0
+  const owned = !!base && lvl >= base.level
   const facts = [
     [tr('Формат', 'Формат'), tr('Видео сабактар + текст', 'Видеоуроки + текст')],
     [tr('Колдоо', 'Поддержка'), tr('Жабык Telegram-топ', 'Закрытая Telegram-группа')],
-    [tr('Төлөм', 'Оплата'), tr('QR · чек аркылуу', 'QR · по чеку')],
+    [tr('Төлөм', 'Оплата'), tr('Онлайн · курс дароо ачылат', 'Онлайн · курс открывается сразу')],
   ]
 
   return (
@@ -346,7 +371,7 @@ export function CoursePage({ id }: { id: string }) {
                       </div>
                       <ul className="mt-2 grid">
                         {m.lessons.map((l) => {
-                          const open = canOpen(m, l, level)
+                          const open = canOpen(m, l, lvl)
                           const label = (
                             <>
                               {!open && <Lock className="shrink-0 text-ink-muted" />}
@@ -381,15 +406,15 @@ export function CoursePage({ id }: { id: string }) {
         {/* Оң жак: сатып алуу (телефондо — ылдый) */}
         <aside className="lg:sticky lg:top-24 lg:self-start">
           {base && (
-            <BuyBox course={course} tariff={base} owned={level >= base.level} compact>
+            <BuyBox course={course} tariff={base} owned={owned} compact pay={pay}>
               {tariffs.length > 1 && (
                 <div className="grid gap-2 border-t border-line pt-4">
                   {tariffs.slice(1).map((t) => (
                     <button
                       key={t.id}
                       type="button"
-                      disabled={level >= t.level}
-                      onClick={() => enroll(course.id, t.level)}
+                      disabled={lvl >= t.level || pay.busy}
+                      onClick={() => pay.buy(course.id, t.level)}
                       className="flex items-center justify-between rounded-md border border-line px-3 py-2.5 text-left text-[14px] hover:border-ink disabled:opacity-50"
                     >
                       <span className="font-semibold">{tt(t.title_ky, t.title_ru)}</span>
@@ -405,11 +430,16 @@ export function CoursePage({ id }: { id: string }) {
       </div>
 
       {/* Телефон: ылдыйкы панелдин үстүндө жабышчаак сатып алуу тилкеси */}
-      {base && level < base.level && (
-        <div className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-[44] flex items-center justify-between gap-3 border-t border-line bg-bg/95 px-4 py-2.5 backdrop-blur-md lg:hidden">
+      {base && level !== null && !owned && (
+        <div className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-[44] flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line bg-bg/95 px-4 py-2.5 backdrop-blur-md lg:hidden">
+          {pay.err && (
+            <p role="alert" className="w-full text-[13px] text-accent">
+              {pay.err}
+            </p>
+          )}
           <span className="font-serif text-[20px] font-bold">{som(base.price_som)}</span>
-          <button type="button" onClick={() => enroll(course.id, base.level)} className="inline-flex h-10 items-center rounded-md bg-accent px-[18px] font-semibold text-white">
-            {tr('Сатып алуу', 'Купить')}
+          <button type="button" disabled={pay.busy} onClick={() => pay.buy(course.id, base.level)} className="inline-flex h-10 items-center rounded-md bg-accent px-[18px] font-semibold text-white disabled:opacity-60">
+            {pay.busy ? tr('Ачылып жатат…', 'Открываем…') : tr('Сатып алуу', 'Купить')}
           </button>
         </div>
       )}
