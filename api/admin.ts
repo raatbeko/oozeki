@@ -2,6 +2,7 @@
 // Ар бир суроодо колдонуучунун is_admin белгиси серверде текшерилет. Браузер базага түз жаза албайт.
 import { createHash } from 'node:crypto'
 import { adminClient, badOrigin, getUser, isAdmin, json } from './_supa.js'
+import { tg, tgKick, tgSecret, tgToken } from './_tg.js'
 
 type DB = ReturnType<typeof adminClient>
 
@@ -113,6 +114,22 @@ export async function GET(request: Request): Promise<Response> {
       tariff: (tariffs ?? []).find((x) => x.id === p.tariff_id) ?? null,
     }))
     return json(200, { payments: rows, hasMore: (payments ?? []).length > PAGE })
+  }
+
+  if (view === 'telegram') {
+    if (!tgToken()) return json(200, { configured: false, chats: [] })
+    const [me, hook, chats] = await Promise.all([
+      tg<{ username: string }>('getMe', {}),
+      tg<{ url: string; pending_update_count: number; last_error_message?: string }>('getWebhookInfo', {}),
+      db.from('tg_chats').select('id,title,is_admin').order('updated_at', { ascending: false }),
+    ])
+    return json(200, {
+      configured: true,
+      bot: me.result?.username ?? null,
+      webhook: hook.result?.url ?? '',
+      webhookError: hook.result?.last_error_message ?? null,
+      chats: chats.data ?? [],
+    })
   }
 
   if (view === 'homework') {
@@ -324,7 +341,16 @@ export async function POST(request: Request): Promise<Response> {
     }
     case 'revoke': {
       if (!isUuid(body.userId)) return json(400, { error: 'bad_user' })
-      const { error } = await db.from('enrollments').delete().eq('user_id', body.userId as string).eq('course_id', str(body.courseId, 60))
+      const courseId = str(body.courseId, 60)
+      const { error } = await db.from('enrollments').delete().eq('user_id', body.userId as string).eq('course_id', courseId)
+      if (!error) {
+        // Жабык Telegram-каналдан да чыгарабыз
+        const [{ data: c }, { data: link }] = await Promise.all([
+          db.from('courses').select('tg_chat_id').eq('id', courseId).maybeSingle(),
+          db.from('tg_links').select('telegram_id').eq('user_id', body.userId as string).maybeSingle(),
+        ])
+        if (c?.tg_chat_id && link) await tgKick(c.tg_chat_id, link.telegram_id)
+      }
       return done(error)
     }
 
@@ -342,6 +368,7 @@ export async function POST(request: Request): Promise<Response> {
         highlights_ky: strArr(c.highlights_ky, 600),
         highlights_ru: strArr(c.highlights_ru, 600),
         cover_url: optStr(c.cover_url, 500),
+        tg_chat_id: /^-?\d{5,20}$/.test(String(c.tg_chat_id ?? '').trim()) ? Number(String(c.tg_chat_id).trim()) : null,
         published: bool(c.published),
         sort: int(c.sort, 0, 999),
       })
@@ -448,6 +475,17 @@ export async function POST(request: Request): Promise<Response> {
       const expire = Math.floor(Date.now() / 1000) + 6 * 3600
       const signature = createHash('sha256').update(`${lib}${key}${expire}${guid}`).digest('hex')
       return json(200, { ok: true, videoId: guid, libraryId: lib, expire, signature })
+    }
+
+    case 'telegram.setup': {
+      if (!tgToken()) return json(503, { error: 'no_bot' })
+      const r = await tg('setWebhook', {
+        url: 'https://oozeki.app/api/telegram',
+        secret_token: tgSecret(),
+        allowed_updates: ['message', 'chat_join_request', 'my_chat_member'],
+        drop_pending_updates: true,
+      })
+      return r.ok ? json(200, { ok: true }) : json(502, { error: 'telegram', detail: r.description })
     }
 
     case 'homework.review': {

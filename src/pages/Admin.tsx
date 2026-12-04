@@ -618,6 +618,7 @@ interface CourseRow {
   cover_url: string | null
   published: boolean
   sort: number
+  tg_chat_id: number | null
 }
 interface TariffRow {
   id?: string
@@ -754,8 +755,76 @@ function Section({ title, hint, children, right }: { title: string; hint?: strin
   )
 }
 
+/* ── Курстун жабык Telegram-каналы ───────────────────── */
+interface TgInfo {
+  configured: boolean
+  bot?: string | null
+  webhook?: string
+  webhookError?: string | null
+  chats: { id: number; title: string | null; is_admin: boolean }[]
+}
+function TelegramChannel({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [info, setInfo] = useState<TgInfo | null>(null)
+  const [busy, setBusy] = useState(false)
+  const load = useCallback(() => {
+    apiGet<TgInfo>('view=telegram').then(setInfo).catch(() => setInfo(null))
+  }, [])
+  useEffect(load, [load])
+  const connected = !!info?.webhook?.endsWith('/api/telegram')
+  const setup = async () => {
+    setBusy(true)
+    const j = await apiPost({ action: 'telegram.setup' })
+    setBusy(false)
+    if (j.ok) load()
+  }
+  const chats = (info?.chats ?? []).filter((c) => c.is_admin)
+  return (
+    <div className="grid gap-2 rounded-xl border border-line p-3 md:col-span-2">
+      <p className="text-[13px] font-semibold">Жабык Telegram-канал</p>
+      {!info ? (
+        <p className="text-[13px] text-ink-muted">…</p>
+      ) : !info.configured ? (
+        <p className="text-[13px] text-ink-muted">Vercel'де TELEGRAM_COURSE_BOT_TOKEN (же TELEGRAM_BOT_TOKEN) жок.</p>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-3 text-[13px]">
+            <span>
+              Бот: <b>@{info.bot ?? '?'}</b> · {connected ? <span className="text-emerald-600">туташкан ✓</span> : <span className="text-ink-muted">туташа элек</span>}
+            </span>
+            <button type="button" disabled={busy} onClick={setup} className={`${btnGhost} min-h-8 text-[13px]`}>
+              {connected ? 'Кайра туташтыруу' : 'Ботту туташтыруу'}
+            </button>
+            <button type="button" onClick={load} className="text-ink-muted hover:text-ink">
+              ↻
+            </button>
+          </div>
+          {info.webhookError && <p className="text-[12px] text-red-500">Telegram: {info.webhookError}</p>}
+          <div className="flex flex-wrap items-end gap-2">
+            <Field label="Канал">
+              <select className={`${input} w-64`} value={chats.some((c) => String(c.id) === value) ? value : ''} onChange={(e) => onChange(e.target.value)}>
+                <option value="">{chats.length ? '— тандаңыз —' : 'Ботту каналга админ кылып кошуңуз'}</option>
+                {chats.map((c) => (
+                  <option key={c.id} value={String(c.id)}>
+                    {c.title ?? c.id}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="же ID (−100…)">
+              <input className={`${input} w-48`} value={value} onChange={(e) => onChange(e.target.value)} placeholder="-1001234567890" />
+            </Field>
+          </div>
+          <p className="text-[12px] text-ink-muted">
+            1) «Ботту туташтыруу» бас. 2) Ботту каналга админ кыл (пригласительные ссылки + блокировка). 3) ↻ бас, каналды танда, «Сактоо».
+          </p>
+        </>
+      )}
+    </div>
+  )
+}
+
 function CourseInfo({ c, onSaved }: { c: CourseRow; onSaved: () => void }) {
-  const [f, setF] = useState({ ...c, hk: lines(c.highlights_ky), hr: lines(c.highlights_ru) })
+  const [f, setF] = useState({ ...c, tg_chat_id: c.tg_chat_id == null ? '' : String(c.tg_chat_id), hk: lines(c.highlights_ky), hr: lines(c.highlights_ru) })
   const [busy, setBusy] = useState(false)
   const set = (k: string, val: unknown) => setF((x) => ({ ...x, [k]: val }))
   const save = async () => {
@@ -797,6 +866,7 @@ function CourseInfo({ c, onSaved }: { c: CourseRow; onSaved: () => void }) {
         <Field label="Обложка (https://… сүрөт шилтемеси, милдеттүү эмес)">
           <input className={input} value={f.cover_url ?? ''} onChange={(e) => set('cover_url', e.target.value)} />
         </Field>
+        <TelegramChannel value={f.tg_chat_id} onChange={(v) => set('tg_chat_id', v)} />
       </div>
       <div className="mt-4 flex justify-end">
         <button type="button" disabled={busy} onClick={save} className={btnMain}>

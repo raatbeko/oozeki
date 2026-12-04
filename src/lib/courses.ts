@@ -10,6 +10,7 @@ export interface Course {
   published: boolean
   highlights_ky: string[]
   highlights_ru: string[]
+  tg_chat_id: number | null
 }
 export interface Tariff {
   id: string
