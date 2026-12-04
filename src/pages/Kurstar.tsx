@@ -5,7 +5,7 @@ import { PageHead } from '../components/Layout'
 import { useLang, useTr } from '../i18n'
 import { useAuth } from '../lib/auth'
 import { supabase } from '../lib/supabase'
-import { canOpen, getCourse, listCoursesWithPrice, myEnrollment, som, type Course, type CourseFull, type Tariff } from '../lib/courses'
+import { canOpen, getCourse, listCoursesWithPrice, myEnrollment, myEnrollments, som, type Course, type CourseFull, type Enrollment, type Tariff } from '../lib/courses'
 
 /* ── Жалпы баскычтар (минималдуу дизайн) ─────────────────── */
 export const btnPrimary = 'inline-flex h-12 items-center justify-center rounded-md bg-accent px-6 text-[16px] font-semibold text-white transition-colors hover:bg-[#a83a26]'
@@ -128,7 +128,7 @@ function BuyBox({ course, tariff, owned, compact, pay, children }: { course: Cou
 }
 
 /** Курстун карточкасы: сол жакта эмне бар, оң жакта сатып алуу. */
-export function CourseCard({ course, tariff }: { course: Course; tariff: Tariff | null }) {
+export function CourseCard({ course, tariff, owned }: { course: Course; tariff: Tariff | null; owned?: boolean }) {
   const tr = useTr()
   const { lang } = useLang()
   const tt = (ky: string, ru: string) => (lang === 'ru' ? ru : ky)
@@ -165,7 +165,7 @@ export function CourseCard({ course, tariff }: { course: Course; tariff: Tariff 
             )
           })()}
       </div>
-      {tariff && <BuyBox course={course} tariff={tariff} />}
+      {tariff && <BuyBox course={course} tariff={tariff} owned={owned} />}
     </article>
   )
 }
@@ -198,11 +198,23 @@ export function HowToBuy() {
 
 export function CoursesList() {
   const tr = useTr()
+  const { session } = useAuth()
   const [items, setItems] = useState<{ course: Course; tariff: Tariff | null }[] | null>(null)
+  const [enr, setEnr] = useState<Enrollment[]>([])
   useTitle(tr('Курстар', 'Курсы'))
   useEffect(() => {
     listCoursesWithPrice().then(setItems)
   }, [])
+  useEffect(() => {
+    if (session) myEnrollments().then(setEnr)
+    else setEnr([])
+  }, [session])
+  const isOwned = (c: Course, t: Tariff | null) => {
+    const e = enr.find((x) => x.course_id === c.id)
+    return !!e && e.level >= (t?.level ?? 1)
+  }
+  const mine = (items ?? []).filter((i) => isOwned(i.course, i.tariff))
+  const rest = (items ?? []).filter((i) => !isOwned(i.course, i.tariff))
   return (
     <main className="mx-auto max-w-5xl px-4 pt-6 pb-20 sm:px-6 md:pt-10">
       <div className="hidden sm:block">
@@ -217,11 +229,32 @@ export function CoursesList() {
         <Soon />
       ) : (
         <>
-          <div className="grid gap-8 sm:mt-10">
-            {items.map(({ course, tariff }) => (
-              <CourseCard key={course.id} course={course} tariff={tariff} />
-            ))}
-          </div>
+          {mine.length > 0 && (
+            <section className="sm:mt-10" aria-labelledby="mine">
+              <h2 id="mine" className="font-serif text-2xl font-bold tracking-tight">
+                {tr('Менин курстарым', 'Мои курсы')}
+              </h2>
+              <div className="mt-5 grid gap-8">
+                {mine.map(({ course, tariff }) => (
+                  <CourseCard key={course.id} course={course} tariff={tariff} owned />
+                ))}
+              </div>
+            </section>
+          )}
+          {rest.length > 0 && (
+            <section className={mine.length > 0 ? 'mt-14' : 'sm:mt-10'} aria-labelledby={mine.length > 0 ? 'more' : undefined}>
+              {mine.length > 0 && (
+                <h2 id="more" className="font-serif text-2xl font-bold tracking-tight">
+                  {tr('Башка курстар', 'Другие курсы')}
+                </h2>
+              )}
+              <div className={`grid gap-8 ${mine.length > 0 ? 'mt-5' : ''}`}>
+                {rest.map(({ course, tariff }) => (
+                  <CourseCard key={course.id} course={course} tariff={tariff} />
+                ))}
+              </div>
+            </section>
+          )}
           <HowToBuy />
         </>
       )}
