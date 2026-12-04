@@ -115,6 +115,47 @@ export async function GET(request: Request): Promise<Response> {
     return json(200, { payments: rows, hasMore: (payments ?? []).length > PAGE })
   }
 
+  if (view === 'homework') {
+    const status = q.get('status') ?? 'sent'
+    let hq = db
+      .from('homework')
+      .select('id,user_id,lesson_id,body,image_path,status,comment,updated_at,lessons(title_ky,modules(title_ky,course_id))')
+      .order('updated_at', { ascending: status === 'sent' })
+      .range(from, from + PAGE)
+    if (status !== 'all') hq = hq.eq('status', status)
+    const { data, error } = await hq
+    if (error) return json(500, { error: 'db' })
+    const rows = (data ?? []).slice(0, PAGE)
+    const [profiles, signed] = await Promise.all([
+      profilesById(db, [...new Set(rows.map((r) => r.user_id as string))]),
+      (async () => {
+        const paths = rows.map((r) => r.image_path as string | null).filter((x): x is string => !!x)
+        if (!paths.length) return new Map<string, string>()
+        const { data: s } = await db.storage.from('homework').createSignedUrls(paths, 3600)
+        return new Map((s ?? []).filter((x) => x.path && x.signedUrl).map((x) => [x.path as string, x.signedUrl]))
+      })(),
+    ])
+    return json(200, {
+      hasMore: (data ?? []).length > PAGE,
+      homework: rows.map((r) => {
+        const l = (Array.isArray(r.lessons) ? r.lessons[0] : r.lessons) as { title_ky?: string; modules?: unknown } | null
+        const m = (Array.isArray(l?.modules) ? l?.modules[0] : l?.modules) as { title_ky?: string; course_id?: string } | null
+        return {
+          id: r.id,
+          body: r.body,
+          status: r.status,
+          comment: r.comment,
+          updated_at: r.updated_at,
+          image_url: r.image_path ? (signed.get(r.image_path as string) ?? null) : null,
+          lesson: l?.title_ky ?? '',
+          module: m?.title_ky ?? '',
+          course_id: m?.course_id ?? '',
+          profile: profiles.find((p) => p.id === r.user_id) ?? null,
+        }
+      }),
+    })
+  }
+
   if (view === 'students') {
     let sel = db.from('enrollments').select('user_id,course_id,level,granted_at,payment_id').order('granted_at', { ascending: false })
     const search = str(q.get('q'), 80).replace(/[%,()]/g, '')
@@ -348,6 +389,9 @@ export async function POST(request: Request): Promise<Response> {
         title_ky: str(l.title_ky) || 'Сабак',
         title_ru: str(l.title_ru) || str(l.title_ky) || 'Урок',
         duration_min: l.duration_min === '' || l.duration_min == null ? null : int(l.duration_min, 0, 600),
+        duration_sec: l.duration_sec === '' || l.duration_sec == null ? null : int(l.duration_sec, 0, 36000),
+        kind: l.kind === 'homework' || l.kind === 'qa' ? l.kind : 'video',
+        section: optStr(l.section, 60),
         is_free_preview: bool(l.is_free_preview),
         published: l.published === undefined ? true : bool(l.published),
       }
@@ -374,6 +418,13 @@ export async function POST(request: Request): Promise<Response> {
         video_id: optStr(c.video_id, 120),
         video_provider: c.video_provider === 'youtube' ? 'youtube' : 'bunny',
         files,
+        chapters: Array.isArray(c.chapters)
+          ? (c.chapters as Record<string, unknown>[])
+              .map((x) => ({ t: int(x.t, 0, 36000), ky: str(x.ky, 200), ru: str(x.ru, 200) }))
+              .filter((x) => x.ky)
+              .sort((a, b) => a.t - b.t)
+              .slice(0, 60)
+          : [],
       })
       return done(error, { id })
     }
@@ -397,6 +448,17 @@ export async function POST(request: Request): Promise<Response> {
       const expire = Math.floor(Date.now() / 1000) + 6 * 3600
       const signature = createHash('sha256').update(`${lib}${key}${expire}${guid}`).digest('hex')
       return json(200, { ok: true, videoId: guid, libraryId: lib, expire, signature })
+    }
+
+    case 'homework.review': {
+      if (!isUuid(body.id)) return json(400, { error: 'bad_id' })
+      const status = body.status === 'accepted' ? 'accepted' : body.status === 'returned' ? 'returned' : null
+      if (!status) return json(400, { error: 'bad_status' })
+      const { error } = await db
+        .from('homework')
+        .update({ status, comment: optStr(body.comment, 2000), reviewed_at: new Date().toISOString() })
+        .eq('id', body.id as string)
+      return done(error)
     }
 
     case 'lesson.delete':

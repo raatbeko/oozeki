@@ -5,7 +5,8 @@ import { PageHead } from '../components/Layout'
 import { useLang, useTr } from '../i18n'
 import { useAuth } from '../lib/auth'
 import { supabase } from '../lib/supabase'
-import { canOpen, getCourse, listCoursesWithPrice, myEnrollment, myEnrollments, som, type Course, type CourseFull, type Enrollment, type Tariff } from '../lib/courses'
+import { ProgramList } from '../components/Program'
+import { getCourse, listCoursesWithPrice, myEnrollment, myEnrollments, som, type Course, type CourseFull, type Enrollment, type Tariff } from '../lib/courses'
 
 /* ── Жалпы баскычтар (минималдуу дизайн) ─────────────────── */
 export const btnPrimary = 'inline-flex h-12 items-center justify-center rounded-md bg-accent px-6 text-[16px] font-semibold text-white transition-colors hover:bg-[#a83a26]'
@@ -387,49 +388,8 @@ export function CoursePage({ id }: { id: string }) {
             {modules.length === 0 ? (
               <p className="mt-3 text-ink-muted">{tr('Программа жакында чыгат.', 'Программа скоро появится.')}</p>
             ) : (
-              <div className="mt-4 grid gap-6">
-                {modules.map((m, i) => {
-                  const tariff = tariffs.find((t) => t.level === m.required_level)
-                  return (
-                    <div key={m.id}>
-                      <div className="flex flex-wrap items-baseline justify-between gap-2">
-                        <h3 className="font-serif text-lg font-bold">
-                          {i + 1}. {tt(m.title_ky, m.title_ru)}
-                        </h3>
-                        {m.required_level > 1 && tariff && (
-                          <span className="rounded bg-bg-soft px-2 py-0.5 text-[12px] font-semibold text-ink-muted">
-                            «{tt(tariff.title_ky, tariff.title_ru)}» {tr('тарифинде', 'в тарифе')}
-                          </span>
-                        )}
-                      </div>
-                      <ul className="mt-2 grid">
-                        {m.lessons.map((l) => {
-                          const open = canOpen(m, l, lvl)
-                          const label = (
-                            <>
-                              {!open && <Lock className="shrink-0 text-ink-muted" />}
-                              <span>{tt(l.title_ky, l.title_ru)}</span>
-                              {l.is_free_preview && <span className="rounded bg-accent-soft px-1.5 text-[12px] font-semibold text-accent">{tr('бекер', 'бесплатно')}</span>}
-                              {l.duration_min && <span className="ml-auto text-[13px] text-ink-muted">{l.duration_min} {tr('мүн', 'мин')}</span>}
-                            </>
-                          )
-                          return (
-                            <li key={l.id} className="border-b border-line last:border-0">
-                              {open ? (
-                                <Link href={`/kabinet/${course.id}/${l.id}`} className="flex min-h-11 items-center gap-2 text-[15px] hover:text-accent">
-                                  {label}
-                                </Link>
-                              ) : (
-                                <div className="flex min-h-11 items-center gap-2 text-[15px] text-ink-muted">{label}</div>
-                              )}
-                            </li>
-                          )
-                        })}
-                        {m.lessons.length === 0 && <li className="py-2 text-[14px] text-ink-muted">{tr('Сабактар даярдалып жатат', 'Уроки готовятся')}</li>}
-                      </ul>
-                    </div>
-                  )
-                })}
+              <div className="mt-6">
+                <ProgramList courseId={course.id} modules={modules} level={lvl} />
               </div>
             )}
           </section>

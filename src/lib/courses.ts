@@ -28,8 +28,11 @@ export interface Lesson {
   title_ky: string
   title_ru: string
   duration_min: number | null
+  duration_sec: number | null
   sort: number
   is_free_preview: boolean
+  kind: 'video' | 'homework' | 'qa'
+  section: string | null
 }
 export interface Module {
   id: string
@@ -134,6 +137,12 @@ export interface LessonContent {
   video_id: string | null
   video_provider: 'bunny' | 'youtube'
   files: { name: string; url: string }[]
+  chapters: Chapter[]
+}
+export interface Chapter {
+  t: number
+  ky: string
+  ru: string
 }
 
 export async function getLessonContent(lessonId: string): Promise<LessonContent | null> {
@@ -151,3 +160,51 @@ export function priceFor(tariffs: Tariff[], target: Tariff, currentLevel: number
 }
 
 export const som = (n: number) => `${n.toLocaleString('ru-RU').replace(/,/g, ' ')} сом`
+
+/* ── Прогресс ────────────────────────────────────────── */
+/** Курстагы көрүлгөн видеолордун id'лери. */
+export async function myProgress(lessonIds: string[]): Promise<Set<string>> {
+  const uid = await myId()
+  if (!supabase || !uid || !lessonIds.length) return new Set()
+  const { data } = await supabase.from('lesson_progress').select('lesson_id').eq('user_id', uid).in('lesson_id', lessonIds)
+  return new Set(((data as { lesson_id: string }[] | null) ?? []).map((r) => r.lesson_id))
+}
+
+export async function setDone(lessonId: string, done: boolean): Promise<boolean> {
+  const uid = await myId()
+  if (!supabase || !uid) return false
+  const { error } = done
+    ? await supabase.from('lesson_progress').upsert({ user_id: uid, lesson_id: lessonId }, { ignoreDuplicates: true })
+    : await supabase.from('lesson_progress').delete().eq('user_id', uid).eq('lesson_id', lessonId)
+  return !error
+}
+
+/** Секунд → «4:12» же «1:04:12». */
+export function fmtDur(sec: number): string {
+  const h = Math.floor(sec / 3600)
+  const m = Math.floor((sec % 3600) / 60)
+  const s = Math.floor(sec % 60)
+  const ss = String(s).padStart(2, '0')
+  return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`
+}
+
+/** Узактык секунд менен (эски сабактарда мүнөт гана бар). */
+export const lessonSec = (l: Lesson) => l.duration_sec ?? (l.duration_min ? l.duration_min * 60 : 0)
+
+/** Модулдун ичинде: негизги тизме, анан подгруппалар (биринчи пайда болгон тартибинде). Видеолор 1.1, 1.2… деп номерленет. */
+export interface ProgramItem {
+  lesson: Lesson
+  num: string | null
+}
+export function groupModule(mod: Module, modIndex: number): { section: string | null; items: ProgramItem[] }[] {
+  const groups: { section: string | null; items: ProgramItem[] }[] = [{ section: null, items: [] }]
+  let n = 0
+  for (const l of mod.lessons) {
+    const sec = l.section?.trim() || null
+    let g = groups.find((x) => x.section === sec)
+    if (!g) groups.push((g = { section: sec, items: [] }))
+    const num = !sec && l.kind === 'video' ? `${modIndex + 1}.${++n}` : null
+    g.items.push({ lesson: l, num })
+  }
+  return groups.filter((g) => g.items.length)
+}

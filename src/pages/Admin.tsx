@@ -637,9 +637,19 @@ interface LessonRow {
   title_ky: string
   title_ru: string
   duration_min: number | null
+  duration_sec: number | null
+  kind: 'video' | 'homework' | 'qa'
+  section: string | null
   is_free_preview: boolean
   published: boolean
-  content: { body_ky: string; body_ru: string; video_id: string | null; video_provider: 'bunny' | 'youtube'; files: { name: string; url: string }[] } | null
+  content: {
+    body_ky: string
+    body_ru: string
+    video_id: string | null
+    video_provider: 'bunny' | 'youtube'
+    files: { name: string; url: string }[]
+    chapters?: { t: number; ky: string; ru: string }[]
+  } | null
 }
 interface ModuleRow {
   id?: string
@@ -657,6 +667,27 @@ interface CourseFullRow {
 
 const lines = (a: string[]) => a.join('\n')
 const unlines = (s: string) => s.split('\n').map((x) => x.trim()).filter(Boolean)
+const secToStr = (sec: number) => {
+  const h = Math.floor(sec / 3600)
+  const m = Math.floor((sec % 3600) / 60)
+  const ss = String(Math.floor(sec % 60)).padStart(2, '0')
+  return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${String(m).padStart(2, '0')}:${ss}`
+}
+/** «4:12» / «1:04:12» → секунд; туура эмес болсо null. */
+const strToSec = (s: string): number | null => {
+  const m = /^\s*(?:(\d+):)?(\d{1,2}):(\d{2})\s*$/.exec(s)
+  if (!m) return null
+  return Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3])
+}
+/** «02:15 — Аталышы | Название» */
+const parseChapter = (line: string) => {
+  const m = /^(\d{1,2}:\d{2}(?::\d{2})?)\s*[—–-]?\s*(.+)$/.exec(line)
+  if (!m) return null
+  const t = strToSec(m[1])
+  if (t === null) return null
+  const [ky, ru] = m[2].split('|').map((x) => x.trim())
+  return { t, ky, ru: ru ?? '' }
+}
 
 function Courses({ courses, reloadCourses }: { courses: { id: string; title_ky: string; published: boolean }[]; reloadCourses: () => void }) {
   const [id, setId] = useState<string | null>(courses[0]?.id ?? null)
@@ -901,7 +932,7 @@ function ModuleCard({ m, index, total, onSaved, onLesson }: { m: ModuleRow; inde
     if (j.ok) onSaved()
   }
   const newLesson = () =>
-    onLesson({ module_id: m.id!, title_ky: '', title_ru: '', duration_min: null, is_free_preview: false, published: true, content: null })
+    onLesson({ module_id: m.id!, title_ky: '', title_ru: '', duration_min: null, duration_sec: null, kind: 'video', section: null, is_free_preview: false, published: true, content: null })
 
   return (
     <div className="rounded-xl border border-line bg-bg-soft/50 p-3">
@@ -942,10 +973,11 @@ function ModuleCard({ m, index, total, onSaved, onLesson }: { m: ModuleRow; inde
       <ul className="mt-3 grid gap-1.5">
         {m.lessons.map((l, j) => (
           <li key={l.id} className="flex items-center gap-2 rounded-lg bg-surface px-3 py-2">
-            <span className="w-6 text-[13px] text-ink-muted">{j + 1}</span>
+            <span className="w-6 text-[13px] text-ink-muted">{l.kind === 'homework' ? '📄' : l.kind === 'qa' ? '💬' : j + 1}</span>
             <button type="button" onClick={() => onLesson(l)} className="min-w-0 flex-1 truncate text-left text-[14px] font-semibold hover:text-accent">
               {l.title_ky || '(аталышсыз)'}
             </button>
+            {l.section && <span className="rounded-md bg-bg-soft px-2 text-[11px] text-ink-muted">{l.section}</span>}
             {l.is_free_preview && <span className="rounded-md bg-accent/15 px-2 text-[11px] font-semibold text-accent">бекер</span>}
             {!l.published && <span className="rounded-md bg-bg-soft px-2 text-[11px] text-ink-muted">жашыруун</span>}
             {l.content?.video_id ? <span title="Видео бар">🎬</span> : <span title="Видео жок" className="opacity-40">🎬</span>}
@@ -980,7 +1012,7 @@ const BUNNY_STATUS: Record<number, string> = {
 }
 const isGuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)
 
-function VideoUpload({ title, videoId, onVideoId }: { title: string; videoId: string; onVideoId: (id: string, minutes?: number) => void }) {
+function VideoUpload({ title, videoId, onVideoId }: { title: string; videoId: string; onVideoId: (id: string, seconds?: number) => void }) {
   const [pct, setPct] = useState<number | null>(null)
   const [state, setState] = useState<{ status: number; progress: number } | null>(null)
   const [err, setErr] = useState('')
@@ -1000,7 +1032,7 @@ function VideoUpload({ title, videoId, onVideoId }: { title: string; videoId: st
         const s = await apiGet<{ status: number; progress: number; length: number }>(`view=videoStatus&id=${videoId}`)
         if (stop) return
         setState(s)
-        if (s.length) cb.current(videoId, Math.max(1, Math.round(s.length / 60)))
+        if (s.length) cb.current(videoId, Math.round(s.length))
         if (s.status < 4) timer = window.setTimeout(tick, 5000)
       } catch {
         if (!stop) setState(null)
@@ -1085,7 +1117,10 @@ function LessonEditor({ lesson, onClose }: { lesson: LessonRow; onClose: (change
   const [f, setF] = useState({
     title_ky: lesson.title_ky,
     title_ru: lesson.title_ru,
-    duration_min: lesson.duration_min ?? '',
+    duration: lesson.duration_sec != null ? secToStr(lesson.duration_sec) : lesson.duration_min ? `${lesson.duration_min}:00` : '',
+    kind: lesson.kind ?? 'video',
+    section: lesson.section ?? '',
+    chapters: (c?.chapters ?? []).map((x) => `${secToStr(x.t)} — ${x.ky}${x.ru ? ` | ${x.ru}` : ''}`).join('\n'),
     is_free_preview: lesson.is_free_preview,
     published: lesson.published,
     body_ky: c?.body_ky ?? '',
@@ -1103,10 +1138,31 @@ function LessonEditor({ lesson, onClose }: { lesson: LessonRow; onClose: (change
       const [name, url] = line.split('|').map((x) => x.trim())
       return { name, url }
     })
+    const sec = strToSec(f.duration)
+    if (f.duration.trim() && sec === null) {
+      setBusy(false)
+      return notify('Узактыгын «4:12» түрүндө жаз')
+    }
+    const chapters = unlines(f.chapters).map(parseChapter)
+    if (chapters.some((x) => !x)) {
+      setBusy(false)
+      return notify('Таймкод: ар бир сапта «02:15 — аталышы» же «02:15 — аталышы | название»')
+    }
     const j = await apiPost({
       action: 'lesson.save',
-      lesson: { id: lesson.id, module_id: lesson.module_id, title_ky: f.title_ky, title_ru: f.title_ru, duration_min: f.duration_min, is_free_preview: f.is_free_preview, published: f.published },
-      content: { body_ky: f.body_ky, body_ru: f.body_ru, video_id: f.video_id, video_provider: f.video_provider, files },
+      lesson: {
+        id: lesson.id,
+        module_id: lesson.module_id,
+        title_ky: f.title_ky,
+        title_ru: f.title_ru,
+        duration_sec: sec,
+        duration_min: sec === null ? null : Math.max(1, Math.round(sec / 60)),
+        kind: f.kind,
+        section: f.section,
+        is_free_preview: f.is_free_preview,
+        published: f.published,
+      },
+      content: { body_ky: f.body_ky, body_ru: f.body_ru, video_id: f.video_id, video_provider: f.video_provider, files, chapters },
     })
     setBusy(false)
     if (j.ok) onClose(true)
@@ -1151,13 +1207,27 @@ function LessonEditor({ lesson, onClose }: { lesson: LessonRow; onClose: (change
             <VideoUpload
               title={f.title_ky || 'oozeki'}
               videoId={f.video_id}
-              onVideoId={(id, minutes) => setF((x) => ({ ...x, video_id: id, duration_min: x.duration_min || (minutes ?? '') }))}
+              onVideoId={(id, seconds) => setF((x) => ({ ...x, video_id: id, duration: x.duration || (seconds ? secToStr(seconds) : '') }))}
             />
           )}
         </div>
         <div className="flex flex-wrap items-end gap-4">
-          <Field label="Узактыгы, мүн">
-            <input className={`${input} w-24`} type="number" min={0} value={f.duration_min} onChange={(e) => set('duration_min', e.target.value)} />
+          <Field label="Түрү">
+            <select className={`${input} w-40`} value={f.kind} onChange={(e) => set('kind', e.target.value)}>
+              <option value="video">▶ Видео</option>
+              <option value="homework">📄 Үй тапшырма</option>
+              <option value="qa">💬 Суроо-жооп</option>
+            </select>
+          </Field>
+          <Field label="Подгруппа (бош = негизги)">
+            <input className={`${input} w-48`} list="lesson-sections" placeholder="Кошумча сабактар" value={f.section} onChange={(e) => set('section', e.target.value)} />
+            <datalist id="lesson-sections">
+              <option value="Кошумча сабактар" />
+              <option value="Жаңыртуу" />
+            </datalist>
+          </Field>
+          <Field label="Узактыгы (4:12)">
+            <input className={`${input} w-24`} placeholder="4:12" value={f.duration} onChange={(e) => set('duration', e.target.value)} />
           </Field>
           <label className="flex min-h-10 items-center gap-2 text-[14px]">
             <input type="checkbox" checked={f.is_free_preview} onChange={(e) => set('is_free_preview', e.target.checked)} className="size-5" /> Бекер (баарына)
@@ -1171,6 +1241,9 @@ function LessonEditor({ lesson, onClose }: { lesson: LessonRow; onClose: (change
         </Field>
         <Field label="Текст (RU)">
           <textarea className={`${input} min-h-64 py-2 font-mono text-[13px]`} value={f.body_ru} onChange={(e) => set('body_ru', e.target.value)} />
+        </Field>
+        <Field label="Таймкоддор: ар бир сапта «02:15 — аталышы | название»">
+          <textarea className={`${input} min-h-40 py-2 font-mono text-[13px]`} value={f.chapters} onChange={(e) => set('chapters', e.target.value)} />
         </Field>
         <Field label="Файлдар: ар бир сапта «Аты | https://шилтеме»">
           <textarea className={`${input} min-h-20 py-2 font-mono text-[13px]`} value={f.files} onChange={(e) => set('files', e.target.value)} />
@@ -1192,12 +1265,115 @@ function LessonEditor({ lesson, onClose }: { lesson: LessonRow; onClose: (change
   )
 }
 
+/* ── Үй тапшырмаларды текшерүү ───────────────────────── */
+interface HomeworkRow {
+  id: string
+  body: string
+  status: 'sent' | 'accepted' | 'returned'
+  comment: string | null
+  updated_at: string
+  image_url: string | null
+  lesson: string
+  module: string
+  course_id: string
+  profile: Profile | null
+}
+const HW_STATUS: Record<HomeworkRow['status'], string> = { sent: 'Жаңы', accepted: 'Кабыл алынды', returned: 'Кайтарылды' }
+
+function HomeworkReview() {
+  const [status, setStatus] = useState<'sent' | 'accepted' | 'returned' | 'all'>('sent')
+  const [page, setPage] = useState(0)
+  const [rows, setRows] = useState<HomeworkRow[] | null>(null)
+  const [hasMore, setHasMore] = useState(false)
+  const load = useCallback(() => {
+    apiGet<{ homework: HomeworkRow[]; hasMore: boolean }>(`view=homework&status=${status}&page=${page}`).then((j) => {
+      setRows(j.homework)
+      setHasMore(j.hasMore)
+    })
+  }, [status, page])
+  useEffect(load, [load])
+
+  return (
+    <div className="grid gap-4">
+      <div className="flex flex-wrap gap-2">
+        {(['sent', 'returned', 'accepted', 'all'] as const).map((s) => (
+          <button key={s} type="button" onClick={() => (setStatus(s), setPage(0))} className={status === s ? btnMain : btnGhost}>
+            {s === 'all' ? 'Баары' : HW_STATUS[s]}
+          </button>
+        ))}
+      </div>
+      {rows === null ? (
+        <p className="text-ink-muted">…</p>
+      ) : rows.length === 0 ? (
+        <Card>
+          <p className="text-ink-muted">Бул жерде азырынча эч нерсе жок.</p>
+        </Card>
+      ) : (
+        rows.map((r) => <HomeworkCard key={r.id} r={r} onDone={load} />)
+      )}
+      <Pager page={page} hasMore={hasMore} onPage={setPage} />
+    </div>
+  )
+}
+
+function HomeworkCard({ r, onDone }: { r: HomeworkRow; onDone: () => void }) {
+  const [comment, setComment] = useState(r.comment ?? '')
+  const [busy, setBusy] = useState(false)
+  const decide = async (status: 'accepted' | 'returned') => {
+    if (status === 'returned' && !comment.trim()) return notify('Эмнени оңдоо керек экенин комментарийге жаз')
+    setBusy(true)
+    const j = await apiPost({ action: 'homework.review', id: r.id, status, comment })
+    setBusy(false)
+    if (j.ok) onDone()
+  }
+  const linkify = (t: string) =>
+    t.split(/(https:\/\/\S+)/g).map((part, i) =>
+      /^https:\/\//.test(part) ? (
+        <a key={i} href={part} target="_blank" rel="noopener noreferrer" className="break-all text-accent underline">
+          {part}
+        </a>
+      ) : (
+        part
+      ),
+    )
+  return (
+    <Card>
+      <div className="flex flex-wrap items-center gap-3">
+        <Avatar p={r.profile} />
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-semibold">{r.profile?.full_name || r.profile?.email || '—'}</p>
+          <p className="truncate text-[13px] text-ink-muted">
+            {r.module} · {r.lesson} · {when(r.updated_at)}
+          </p>
+        </div>
+        <span className="rounded-md bg-bg-soft px-2 py-0.5 text-[12px] font-semibold">{HW_STATUS[r.status]}</span>
+      </div>
+      {r.body && <p className="mt-3 text-[15px] whitespace-pre-wrap">{linkify(r.body)}</p>}
+      {r.image_url && (
+        <a href={r.image_url} target="_blank" rel="noopener noreferrer" className="mt-3 block w-fit">
+          <img src={r.image_url} alt="Скриншот" className="max-h-72 rounded-xl border border-line" />
+        </a>
+      )}
+      <textarea className={`${input} mt-3 min-h-20 py-2`} placeholder="Комментарий (кайтарсаң — милдеттүү)" value={comment} onChange={(e) => setComment(e.target.value)} />
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button type="button" disabled={busy} onClick={() => decide('accepted')} className={btnMain}>
+          ✓ Кабыл алуу
+        </button>
+        <button type="button" disabled={busy} onClick={() => decide('returned')} className={btnGhost}>
+          ↺ Оңдоого кайтаруу
+        </button>
+      </div>
+    </Card>
+  )
+}
+
 /* ── Панель ──────────────────────────────────────────── */
-type Tab = 'payments' | 'students' | 'courses' | 'chats'
+type Tab = 'payments' | 'students' | 'courses' | 'homework' | 'chats'
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'payments', label: 'Төлөмдөр', icon: '🧾' },
   { id: 'students', label: 'Окуучулар', icon: '👥' },
   { id: 'courses', label: 'Курстар', icon: '📚' },
+  { id: 'homework', label: 'Тапшырмалар', icon: '📄' },
   { id: 'chats', label: 'Чаттар', icon: '💬' },
 ]
 
@@ -1276,6 +1452,7 @@ export function Admin() {
           {tab === 'payments' && <Payments onChanged={loadStats} />}
           {tab === 'students' && <Students courses={courses} onChanged={loadStats} />}
           {tab === 'courses' && <Courses courses={courses} reloadCourses={loadCourses} />}
+          {tab === 'homework' && <HomeworkReview />}
           {tab === 'chats' && <Chats />}
         </section>
       </div>
