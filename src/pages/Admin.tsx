@@ -431,6 +431,7 @@ interface StudentRow {
   granted_at: string
   payment_id: string | null
   profile: Profile | null
+  tg: { id: number; username: string | null } | null
 }
 function Students({ courses, onChanged }: { courses: { id: string; title_ky: string }[]; onChanged: () => void }) {
   const [rows, setRows] = useState<StudentRow[] | null>(null)
@@ -473,6 +474,11 @@ function Students({ courses, onChanged }: { courses: { id: string; title_ky: str
       load()
       onChanged()
     }
+  }
+  const unlinkTg = async (r: StudentRow) => {
+    if (!(await ask("Telegram'ды ажыратуу", `${r.profile?.email} — Telegram байланышы өчөт жана курстун тобунан чыгат. Кийин башка Telegram байлай алат.`, 'Ажыратуу', true))) return
+    const j = await apiPost({ action: 'telegram.unlink', userId: r.user_id })
+    if (j.ok) load()
   }
   const shown = rows ?? []
 
@@ -518,6 +524,16 @@ function Students({ courses, onChanged }: { courses: { id: string; title_ky: str
                   {r.profile?.email} · {r.course_id} · деңгээл {r.level} · {when(r.granted_at)} {r.payment_id ? '' : '· колго'}
                 </p>
               </div>
+              {r.tg && (
+                <button
+                  type="button"
+                  onClick={() => unlinkTg(r)}
+                  title="Telegram байланышын өчүрүү (башка Telegram байлай алат)"
+                  className={`${btnGhost} min-h-9 px-3 text-[13px]`}
+                >
+                  TG{r.tg.username ? ` @${r.tg.username}` : ''} ✕
+                </button>
+              )}
               <button type="button" onClick={() => revoke(r)} className={`${btnGhost} min-h-9 px-3 text-[13px]`}>
                 Жабуу
               </button>

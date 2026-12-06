@@ -184,8 +184,18 @@ export async function GET(request: Request): Promise<Response> {
     }
     const { data: enr } = await sel.range(from, from + PAGE)
     const list = (enr ?? []).slice(0, PAGE)
-    const profiles = await profilesById(db, [...new Set(list.map((e) => e.user_id))])
-    return json(200, { students: list.map((e) => ({ ...e, profile: profiles.find((p) => p.id === e.user_id) ?? null })), hasMore: (enr ?? []).length > PAGE })
+    const uids = [...new Set(list.map((e) => e.user_id))]
+    const [profiles, { data: links }] = await Promise.all([
+      profilesById(db, uids),
+      uids.length ? db.from('tg_links').select('user_id,telegram_id,username').in('user_id', uids) : Promise.resolve({ data: [] as { user_id: string; telegram_id: number; username: string | null }[] }),
+    ])
+    return json(200, {
+      students: list.map((e) => {
+        const l = (links ?? []).find((x) => x.user_id === e.user_id)
+        return { ...e, profile: profiles.find((p) => p.id === e.user_id) ?? null, tg: l ? { id: l.telegram_id, username: l.username } : null }
+      }),
+      hasMore: (enr ?? []).length > PAGE,
+    })
   }
 
   if (view === 'chats') {
@@ -352,6 +362,17 @@ export async function POST(request: Request): Promise<Response> {
         if (c?.tg_chat_id && link) await tgKick(c.tg_chat_id, link.telegram_id)
       }
       return done(error)
+    }
+
+    case 'telegram.unlink': {
+      // Telegram'ды алмаштыруу: эски Telegram'ды курстардын топторунан чыгарып, байланышты өчүрөбүз
+      if (!isUuid(body.userId)) return json(400, { error: 'bad_user' })
+      const { data: link } = await db.from('tg_links').select('telegram_id').eq('user_id', body.userId as string).maybeSingle()
+      if (link) {
+        const { data: cs } = await db.from('courses').select('tg_chat_id').not('tg_chat_id', 'is', null)
+        await Promise.all((cs ?? []).map((c) => tgKick(c.tg_chat_id as number, link.telegram_id)))
+      }
+      return done((await db.from('tg_links').delete().eq('user_id', body.userId as string)).error)
     }
 
     /* курс */

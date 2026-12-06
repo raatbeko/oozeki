@@ -112,9 +112,20 @@ async function onUpdate(u: Update) {
       await say(m.chat.id, `Шилтеменин мөөнөтү бүттү. Кабинеттен «Telegram'да көрүү» баскычын кайра басыңыз.\n${SITE}/kabinet`)
       return
     }
-    // Бир Telegram — бир аккаунт: мурунку байланыштарды тазалайбыз
-    await db.from('tg_links').delete().or(`telegram_id.eq.${m.from.id},user_id.eq.${tok.user_id}`)
-    await db.from('tg_links').insert({ user_id: tok.user_id, telegram_id: m.from.id, username: m.from.username ?? null })
+    // Бир аккаунт — бир Telegram, биринчи байланган калат (шилтемени досуна берип коюуга болбосун)
+    const [{ data: byUser }, { data: byTg }] = await Promise.all([
+      db.from('tg_links').select('telegram_id').eq('user_id', tok.user_id).maybeSingle(),
+      db.from('tg_links').select('user_id').eq('telegram_id', m.from.id).maybeSingle(),
+    ])
+    if (byUser && byUser.telegram_id !== m.from.id) {
+      await say(m.chat.id, 'Бул сайт аккаунту башка Telegram\'га байланган. Бир аккаунт — бир Telegram.\nTelegram\'ды алмаштыруу керек болсо, авторго жазыңыз.')
+      return
+    }
+    if (byTg && byTg.user_id !== tok.user_id) {
+      await say(m.chat.id, 'Бул Telegram башка сайт аккаунтуна байланган. Бир Telegram — бир аккаунт.\nАлмаштыруу керек болсо, авторго жазыңыз.')
+      return
+    }
+    if (!byUser) await db.from('tg_links').insert({ user_id: tok.user_id, telegram_id: m.from.id, username: m.from.username ?? null })
     await sendInvites(tok.user_id, m.chat.id)
     return
   }
