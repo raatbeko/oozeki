@@ -1,5 +1,5 @@
 {
-  "rewrites": [{ "source": "/((?!api/|shots/|covers/|music/|assets/|favicon|robots|sitemap).*)", "destination": "/index.html" }],
+  "rewrites": [{ "source": "/mcp", "destination": "/api/mcp" }, { "source": "/((?!api/|mcp$|shots/|covers/|music/|assets/|favicon|robots|sitemap).*)", "destination": "/index.html" }],
   "regions": ["bom1"],
   "functions": {
     "api/chat.ts": { "maxDuration": 60 },
