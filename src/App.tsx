@@ -11,6 +11,7 @@ import { ReelsTemplate } from './pages/ReelsTemplate'
 import { CoursesList, CoursePage } from './pages/Kurstar'
 import { KabinetHome, KabinetCourse, LessonPage } from './pages/Kabinet'
 import { ClaudeConnect } from './pages/ClaudeConnect'
+import { OAuthAuthorize } from './pages/OAuthAuthorize'
 import { Admin } from './pages/Admin'
 import { ADMIN_PATH } from './lib/paths'
 import { useEffect } from 'react'
@@ -47,6 +48,7 @@ function Route({ path }: { path: string }) {
   if (path === '/kurstar') return <CoursesList />
   if (path === '/kabinet') return <KabinetHome />
   if (path === '/connect') return <ClaudeConnect />
+  if (path === '/oauth/authorize') return <OAuthAuthorize />
   if (path === ADMIN_PATH) return <Admin />
   const k = path.match(/^\/kurstar\/([\w-]+)$/)
   if (k) return <CoursePage key={k[1]} id={k[1]} />

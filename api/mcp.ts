@@ -1,8 +1,10 @@
-// oozeki.app MCP сервери (ачык, окуу гана): Claude'го «Коннектор кошуу» → https://oozeki.app/mcp
+// oozeki.app MCP сервери (окуу гана): Claude'го «Коннектор кошуу» → https://oozeki.app/mcp
 // Streamable HTTP, stateless: ар бир POST — бир JSON-RPC билдирүү, жооп application/json менен.
-// Эмне берет: курстун программасы, сабактын сүрөттөмөсү жана таймкоддору, курстан жана сайттан издөө.
+// Кирүү — OAuth 2.1 (api/oauth.ts): oozeki аккаунту менен. Программа — кирген баарына;
+// сабактын сүрөттөмөсү, таймкоддору жана курстан издөө — курсту сатып алгандарга гана.
 // Эмне бербейт: видео, файлдар, сабактын толук тексти (сүрөттөмө 1500 белгиге чейин кыскартылат).
 import { adminClient } from './_supa.js'
+import { ISSUER, userFromBearer } from './_oauth.js'
 import { SITE_MAP } from './_siteMap.js'
 
 const SITE = 'https://oozeki.app'
@@ -23,6 +25,18 @@ type LessonOut = {
   chapters: Chapter[]
 }
 type ModuleOut = { n: number; title_ky: string; title_ru: string; lessons: LessonOut[] }
+type Ctx = { paid: Set<string>; admin: boolean }
+const canSee = (ctx: Ctx, courseId: string) => ctx.admin || ctx.paid.has(courseId)
+
+async function loadCtx(userId: string): Promise<Ctx> {
+  const db = adminClient()
+  const [{ data: enr }, { data: prof }] = await Promise.all([
+    db.from('enrollments').select('course_id,level').eq('user_id', userId).gt('level', 0),
+    db.from('profiles').select('is_admin').eq('id', userId).maybeSingle(),
+  ])
+  return { paid: new Set((enr ?? []).map((e) => e.course_id as string)), admin: Boolean(prof?.is_admin) }
+}
+
 type CourseOut = { id: string; title_ky: string; title_ru: string; description_ky: string; description_ru: string; price: string | null; modules: ModuleOut[] }
 
 /* ── Маалымат (60 сек кэш) ───────────────────────────── */
@@ -106,7 +120,7 @@ function findCourse(all: CourseOut[], id?: string) {
   return id ? all.find((c) => c.id === id) : all[0]
 }
 
-function programText(c: CourseOut, lang: Lang) {
+function programText(c: CourseOut, lang: Lang, owned: boolean) {
   const lines = [
     `# ${tt(lang, c.title_ky, c.title_ru)}`,
     tt(lang, c.description_ky, c.description_ru),
@@ -120,11 +134,13 @@ function programText(c: CourseOut, lang: Lang) {
     lines.push('')
   }
   lines.push(
-    tt(
-      lang,
-      'Сабактын сүрөттөмөсү жана таймкоддору: get_lesson. Видеолор сайтта, курсту сатып алгандан кийин ачылат.',
-      'Описание и таймкоды урока: get_lesson. Видео — на сайте, открываются после покупки курса.',
-    ),
+    owned
+      ? tt(lang, 'Сабактын сүрөттөмөсү жана таймкоддору: get_lesson. Видеолор: https://oozeki.app/kabinet', 'Описание и таймкоды урока: get_lesson. Видео: https://oozeki.app/kabinet')
+      : tt(
+          lang,
+          `Бул курс сиздин аккаунтта сатылып алынган эмес — сабактардын сүрөттөмөсү жана таймкоддору сатып алгандан кийин ачылат: ${lessonUrl(c.id)}`,
+          `Этот курс не куплен на вашем аккаунте — описания и таймкоды уроков откроются после покупки: ${lessonUrl(c.id)}`,
+        ),
   )
   return lines.join('\n')
 }
@@ -224,12 +240,19 @@ const TOOLS = [
   },
 ]
 
+const notPaid = (lang: Lang) =>
+  tt(
+    lang,
+    `Сабактардын сүрөттөмөсү жана таймкоддору курсту сатып алгандарга гана ачык. Курстар: ${SITE}/kurstar`,
+    `Описания и таймкоды уроков доступны только купившим курс. Курсы: ${SITE}/kurstar`,
+  )
+
 const INSTRUCTIONS =
   'oozeki.app — кыргызча ЖИ (Claude) боюнча сайт жана курстар. Автор — Раатбек. Колдонуучуга кыргызча жөнөкөй сөз менен жооп бер. ' +
   'Курс боюнча суроодо get_course_program жана search колдон, сабакты номери жана таймкоду менен сунушта, шилтемени кошуп бер. ' +
   'Видеолорду жана толук тексттерди бул сервер бербейт — алар сайтта, курсту сатып алгандан кийин ачылат.'
 
-async function callTool(name: string, args: Record<string, unknown>) {
+async function callTool(name: string, args: Record<string, unknown>, ctx: Ctx) {
   const lang: Lang = args.lang === 'ru' ? 'ru' : 'ky'
   const text = (s: string) => ({ content: [{ type: 'text', text: s }] })
   switch (name) {
@@ -238,12 +261,14 @@ async function callTool(name: string, args: Record<string, unknown>) {
       const c = findCourse(all, typeof args.course === 'string' ? args.course : undefined)
       if (!c) return text(tt(lang, 'Курс табылган жок.', 'Курс не найден.'))
       const others = all.filter((x) => x.id !== c.id).map((x) => `${x.id} — ${tt(lang, x.title_ky, x.title_ru)}`)
-      return text(programText(c, lang) + (others.length ? `\n\n${tt(lang, 'Башка курстар', 'Другие курсы')}: ${others.join('; ')}` : ''))
+      return text(programText(c, lang, canSee(ctx, c.id)) + (others.length ? `\n\n${tt(lang, 'Башка курстар', 'Другие курсы')}: ${others.join('; ')}` : ''))
     }
     case 'get_lesson': {
       const all = await loadCourses()
       const q = String(args.lesson ?? '').trim().toLowerCase()
-      const pool = (typeof args.course === 'string' ? all.filter((c) => c.id === args.course) : all).flatMap((c) =>
+      const mine = all.filter((c) => canSee(ctx, c.id))
+      if (!mine.length) return text(notPaid(lang))
+      const pool = (typeof args.course === 'string' ? mine.filter((c) => c.id === args.course) : mine).flatMap((c) =>
         c.modules.flatMap((m) => m.lessons.map((l) => ({ c, m, l }))),
       )
       const hit =
@@ -255,9 +280,9 @@ async function callTool(name: string, args: Record<string, unknown>) {
     }
     case 'search': {
       const query = String(args.query ?? '').slice(0, 200)
-      const course = searchCourses(await loadCourses(), query, lang)
+      const course = searchCourses((await loadCourses()).filter((c) => canSee(ctx, c.id)), query, lang)
       const site = searchSite(query, lang)
-      if (!course.length && !site.length) return text(tt(lang, 'Эч нерсе табылган жок.', 'Ничего не найдено.'))
+      if (!course.length && !site.length) return text(tt(lang, 'Эч нерсе табылган жок.', 'Ничего не найдено.') + (ctx.paid.size || ctx.admin ? '' : `\n${notPaid(lang)}`))
       const parts: string[] = []
       if (course.length) parts.push(`## ${tt(lang, 'Курста', 'В курсе')}\n${course.map((h) => h.text).join('\n')}`)
       if (site.length) parts.push(`## ${tt(lang, 'Сайтта', 'На сайте')} (${SITE})\n${site.map((h) => h.text).join('\n\n')}`)
@@ -275,7 +300,7 @@ async function callTool(name: string, args: Record<string, unknown>) {
 
 type Rpc = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> }
 
-async function handle(msg: Rpc): Promise<Record<string, unknown> | null> {
+async function handle(msg: Rpc, ctx: Ctx): Promise<Record<string, unknown> | null> {
   const id = msg.id ?? null
   const ok = (result: unknown) => ({ jsonrpc: '2.0', id, result })
   const err = (code: number, message: string) => ({ jsonrpc: '2.0', id, error: { code, message } })
@@ -300,7 +325,7 @@ async function handle(msg: Rpc): Promise<Record<string, unknown> | null> {
       const name = String(msg.params?.name ?? '')
       const args = (msg.params?.arguments ?? {}) as Record<string, unknown>
       try {
-        const r = await callTool(name, args)
+        const r = await callTool(name, args, ctx)
         return r ? ok(r) : err(-32602, `Unknown tool: ${name}`)
       } catch (e) {
         console.error('mcp tool failed', name, e instanceof Error ? e.message : e)
@@ -319,9 +344,23 @@ const CORS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'POST, GET, OPTIONS',
   'access-control-allow-headers': 'content-type, mcp-protocol-version, mcp-session-id, authorization',
+  'access-control-expose-headers': 'www-authenticate',
 }
 
+const unauthorized = () =>
+  new Response(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Unauthorized: sign in with your oozeki.app account' } }), {
+    status: 401,
+    headers: {
+      ...CORS,
+      'content-type': 'application/json; charset=utf-8',
+      'www-authenticate': `Bearer resource_metadata="${ISSUER}/.well-known/oauth-protected-resource"`,
+    },
+  })
+
 export async function POST(request: Request): Promise<Response> {
+  const uid = await userFromBearer(request)
+  if (!uid) return unauthorized()
+  const ctx = await loadCtx(uid)
   const body = (await request.json().catch(() => null)) as Rpc | Rpc[] | null
   const reply = (status: number, data: unknown) =>
     new Response(data === null ? null : JSON.stringify(data), {
@@ -330,10 +369,10 @@ export async function POST(request: Request): Promise<Response> {
     })
   if (!body) return reply(400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } })
   if (Array.isArray(body)) {
-    const out = (await Promise.all(body.slice(0, 20).map(handle))).filter(Boolean)
+    const out = (await Promise.all(body.slice(0, 20).map((m) => handle(m, ctx)))).filter(Boolean)
     return out.length ? reply(200, out) : reply(202, null)
   }
-  const out = await handle(body)
+  const out = await handle(body, ctx)
   return out ? reply(200, out) : reply(202, null)
 }
 

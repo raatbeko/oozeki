@@ -51,7 +51,8 @@ export function ClaudeConnect() {
           {[
             tr('claude.ai же Claude Desktop → Settings (Жөндөөлөр) → Connectors.', 'claude.ai или Claude Desktop → Settings (Настройки) → Connectors.'),
             tr('«Add custom connector» басасың.', 'Нажимаешь «Add custom connector».'),
-            tr('Name: oozeki, URL: жогорудагы дарек → Add.', 'Name: oozeki, URL: адрес выше → Add.'),
+            tr('Name: oozeki, URL: жогорудагы дарек → Add → Connect.', 'Name: oozeki, URL: адрес выше → Add → Connect.'),
+            tr("oozeki.app ачылат: Google менен кир (курсту сатып алган аккаунт) → «Уруксат берүү».", 'Откроется oozeki.app: войди через Google (аккаунт с купленным курсом) → «Разрешить».'),
             tr('Чатта «+» → коннекторлордон oozeki күйүк экенин текшер.', 'В чате «+» → проверь, что oozeki включён в коннекторах.'),
           ].map((s, i) => (
             <li key={i} className="flex gap-3">
@@ -66,7 +67,7 @@ export function ClaudeConnect() {
         <h2 className="font-serif text-[22px] font-bold">Claude Code</h2>
         <p className="mt-2 text-[15px] text-ink-muted">{tr('Терминалга ушул команданы жаз:', 'Выполни в терминале:')}</p>
         <CopyLine text={CODE_CMD} />
-        <p className="mt-3 text-[14px] text-ink-muted">{tr('Текшерүү: Claude Code ичинде /mcp → oozeki ✓', 'Проверка: внутри Claude Code /mcp → oozeki ✓')}</p>
+        <p className="mt-3 text-[14px] text-ink-muted">{tr('Анан Claude Code ичинде /mcp → oozeki → Authenticate → браузерде кирип, «Уруксат берүү».', 'Потом внутри Claude Code /mcp → oozeki → Authenticate → войди в браузере и нажми «Разрешить».')}</p>
       </section>
 
       <section className="mt-6 rounded-2xl border border-line bg-surface p-6">
@@ -81,8 +82,8 @@ export function ClaudeConnect() {
         </ul>
         <p className="mt-4 text-[14px] leading-relaxed text-ink-muted">
           {tr(
-            'Сервер видеолорду жана толук тексттерди бербейт — программаны, сүрөттөмөнү жана таймкоддорду гана. Видеолор ',
-            'Сервер не отдаёт видео и полные тексты — только программу, описания и таймкоды. Видео — ',
+            'Сабактардын сүрөттөмөсү жана таймкоддору — курсту сатып алган аккаунтка гана. Видеолорду жана толук тексттерди сервер бербейт. Видеолор ',
+            'Описания и таймкоды — только для аккаунта с купленным курсом. Видео и полные тексты сервер не отдаёт. Видео — ',
           )}
           <Link href="/kabinet" className="font-semibold text-accent hover:underline">
             {tr('кабинетте', 'в кабинете')}
