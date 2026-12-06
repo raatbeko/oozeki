@@ -1051,6 +1051,11 @@ function ModuleCard({ m, index, total, onSaved, onLesson }: { m: ModuleRow; inde
             {l.is_free_preview && <span className="rounded-md bg-accent/15 px-2 text-[11px] font-semibold text-accent">бекер</span>}
             {!l.published && <span className="rounded-md bg-bg-soft px-2 text-[11px] text-ink-muted">жашыруун</span>}
             {l.content?.video_id ? <span title="Видео бар">🎬</span> : <span title="Видео жок" className="opacity-40">🎬</span>}
+            {l.id && l.published && (
+              <button type="button" onClick={() => notifyLesson(l.id!, l.title_ky)} title="Окуучуларга Telegram'да билдирүү" className="px-1.5 hover:opacity-70">
+                📢
+              </button>
+            )}
             <button type="button" disabled={j === 0} onClick={() => move('lessons', l.id, -1)} className="px-1.5 text-ink-muted hover:text-ink disabled:opacity-30">
               ↑
             </button>
@@ -1065,6 +1070,18 @@ function ModuleCard({ m, index, total, onSaved, onLesson }: { m: ModuleRow; inde
       </button>
     </div>
   )
+}
+
+/** Жаңы сабак тууралуу Telegram аркылуу билдирүү (жеке + курстун тобу, General) */
+async function notifyLesson(id: string, title: string) {
+  const ok = await ask(
+    'Окуучуларга билдирүү',
+    `«${title}» тууралуу бот Telegram'ын байлаган окуучуларга жеке жазат жана курстун тобуна (General) пост салат. Бир сабакка бир жолу басыңыз.`,
+    'Жөнөтүү',
+  )
+  if (!ok) return
+  const j = (await apiPost({ action: 'lesson.notify', id })) as { ok?: boolean; sent?: number; total?: number; group?: boolean }
+  if (j.ok) notify(`Жөнөтүлдү: ${j.sent ?? 0} / ${j.total ?? 0} окуучуга${j.group ? ' + топко' : ' (топко кеткен жок)'}`)
 }
 
 /* ── Видеону түз Bunny'ге жүктөө (TUS) ───────────────────
@@ -1244,16 +1261,9 @@ function LessonEditor({ lesson, onClose }: { lesson: LessonRow; onClose: (change
   }
   const tgNotify = async () => {
     if (!lesson.id) return
-    const ok = await ask(
-      'Окуучуларга билдирүү',
-      'Бот бул сабак тууралуу Telegram\'ын байлаган окуучуларга жеке жазат жана курстун тобуна (General) пост салат. Бир сабакка бир жолу басыңыз.',
-      'Жөнөтүү',
-    )
-    if (!ok) return
     setBusy(true)
-    const j = (await apiPost({ action: 'lesson.notify', id: lesson.id })) as { ok?: boolean; sent?: number; total?: number; group?: boolean }
+    await notifyLesson(lesson.id, lesson.title_ky)
     setBusy(false)
-    if (j.ok) notify(`Жөнөтүлдү: ${j.sent ?? 0} / ${j.total ?? 0} окуучуга${j.group ? ' + топко' : ' (топко кеткен жок)'}`)
   }
   return (
     <Section
