@@ -7,6 +7,7 @@ import { useLang, useTr } from '../i18n'
 import { MoreMenu, UserMenu, useMoreNav } from './Menus'
 import { useAuth } from '../lib/auth'
 import { ADMIN_PATH } from '../lib/paths'
+import { usePaid } from '../lib/usePaid'
 
 export function useNav() {
   const tr = useTr()
@@ -51,6 +52,7 @@ const pill = (active: boolean) =>
 export function Header({ path }: { path: string }) {
   const tr = useTr()
   const { profile } = useAuth()
+  const paid = usePaid()
   const isActive = (href: string) => path === href || path.startsWith(href + '/')
   const main = [
     { href: '/guides', label: tr('Гайддар', 'Гайды') },
@@ -77,6 +79,11 @@ export function Header({ path }: { path: string }) {
           >
             {tr('Курстар', 'Курсы')}
           </Link>
+          {paid && (
+            <Link href="/connect" aria-current={isActive('/connect') ? 'page' : undefined} className={pill(isActive('/connect'))}>
+              {tr("Claude'го туташтыруу", 'Подключить Claude')}
+            </Link>
+          )}
           <MoreMenu active={moreActive} className={`${pill(moreActive)} cursor-pointer`} />
         </nav>
         <div className="ml-auto flex items-center gap-3 md:ml-6">

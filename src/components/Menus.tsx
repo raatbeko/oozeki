@@ -7,6 +7,7 @@ import { useTr } from '../i18n'
 import { useAuth } from '../lib/auth'
 import { supabase } from '../lib/supabase'
 import { ADMIN_PATH } from '../lib/paths'
+import { usePaid } from '../lib/usePaid'
 
 /** «Дагы» тизмеси — шапкада жана телефондун ылдыйкы панелинде бирдей. */
 export function useMoreNav() {
@@ -94,6 +95,7 @@ function ThemeRow() {
 export function UserMenu() {
   const tr = useTr()
   const { session, profile, signIn, signOut } = useAuth()
+  const paid = usePaid()
   const [open, setOpen] = useState(false)
   const close = () => setOpen(false)
   const ref = useDismiss(open, close)
@@ -135,6 +137,12 @@ export function UserMenu() {
                   </span>
                   {tr('Кабинет', 'Кабинет')}
                 </Item>
+                {paid && (
+                  <Item href="/connect">
+                    <span className="grid size-7 place-items-center text-ink-muted">🔌</span>
+                    {tr("Claude'го туташтыруу", 'Подключить Claude')}
+                  </Item>
+                )}
                 {profile?.is_admin && (
                   <Item href={ADMIN_PATH}>
                     <span className="grid size-7 place-items-center text-ink-muted">⚙︎</span>
