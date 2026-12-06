@@ -1242,6 +1242,19 @@ function LessonEditor({ lesson, onClose }: { lesson: LessonRow; onClose: (change
     const j = await apiPost({ action: 'lesson.delete', id: lesson.id })
     if (j.ok) onClose(true)
   }
+  const tgNotify = async () => {
+    if (!lesson.id) return
+    const ok = await ask(
+      'Окуучуларга билдирүү',
+      'Бот бул сабак тууралуу Telegram\'ын байлаган окуучуларга жеке жазат жана курстун тобуна (General) пост салат. Бир сабакка бир жолу басыңыз.',
+      'Жөнөтүү',
+    )
+    if (!ok) return
+    setBusy(true)
+    const j = (await apiPost({ action: 'lesson.notify', id: lesson.id })) as { ok?: boolean; sent?: number; total?: number; group?: boolean }
+    setBusy(false)
+    if (j.ok) notify(`Жөнөтүлдү: ${j.sent ?? 0} / ${j.total ?? 0} окуучуга${j.group ? ' + топко' : ' (топко кеткен жок)'}`)
+  }
   return (
     <Section
       title={lesson.id ? 'Сабакты түзөтүү' : 'Жаңы сабак'}
@@ -1327,9 +1340,16 @@ function LessonEditor({ lesson, onClose }: { lesson: LessonRow; onClose: (change
         ) : (
           <span />
         )}
-        <button type="button" disabled={busy} onClick={save} className={btnMain}>
-          Сактоо
-        </button>
+        <div className="flex flex-wrap justify-end gap-2">
+          {lesson.id && lesson.published && (
+            <button type="button" disabled={busy} onClick={tgNotify} className={btnGhost}>
+              📢 Окуучуларга билдирүү
+            </button>
+          )}
+          <button type="button" disabled={busy} onClick={save} className={btnMain}>
+            Сактоо
+          </button>
+        </div>
       </div>
     </Section>
   )

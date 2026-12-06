@@ -488,6 +488,48 @@ export async function POST(request: Request): Promise<Response> {
       return r.ok ? json(200, { ok: true }) : json(502, { error: 'telegram', detail: r.description })
     }
 
+    case 'lesson.notify': {
+      // Жаңы сабак тууралуу: Telegram'ын байлаган окуучуларга жекеме-жеке + курстун тобуна (General)
+      if (!isUuid(body.id)) return json(400, { error: 'bad_id' })
+      if (!tgToken()) return json(503, { error: 'no_bot' })
+      const { data: lesson } = await db.from('lessons').select('id,title_ky,kind,section,module_id,sort').eq('id', body.id as string).maybeSingle()
+      if (!lesson) return json(404, { error: 'no_lesson' })
+      const { data: mod } = await db.from('modules').select('id,course_id,title_ky,required_level').eq('id', lesson.module_id).maybeSingle()
+      if (!mod) return json(404, { error: 'no_module' })
+      const [{ data: course }, { data: mods }, { data: siblings }] = await Promise.all([
+        db.from('courses').select('id,title_ky,tg_chat_id').eq('id', mod.course_id).maybeSingle(),
+        db.from('modules').select('id').eq('course_id', mod.course_id).order('sort'),
+        db.from('lessons').select('id,kind,section').eq('module_id', mod.id).order('sort'),
+      ])
+      if (!course) return json(404, { error: 'no_course' })
+      const mi = (mods ?? []).findIndex((m) => m.id === mod.id) + 1
+      const vids = (siblings ?? []).filter((l) => l.kind === 'video' && !l.section)
+      const li = vids.findIndex((l) => l.id === lesson.id) + 1
+      const num = li > 0 ? `${mi}.${li} ` : ''
+      const icon = lesson.kind === 'homework' ? '📄' : '▶'
+      const text = `🆕 Жаңы сабак — «${course.title_ky}»\n\nМодуль ${mi}: ${mod.title_ky}\n${icon} ${num}${lesson.title_ky}`
+      const markup = { inline_keyboard: [[{ text: 'Сайтта көрүү', url: `https://oozeki.app/kabinet/${course.id}/${lesson.id}` }]] }
+
+      // Бул модулду көрө алгандар (деңгээли жетет) жана Telegram'ын байлагандар
+      const { data: enr } = await db.from('enrollments').select('user_id').eq('course_id', course.id).gte('level', Math.max(1, mod.required_level ?? 1))
+      const ids = (enr ?? []).map((e) => e.user_id as string)
+      const { data: links } = ids.length ? await db.from('tg_links').select('telegram_id').in('user_id', ids) : { data: [] as { telegram_id: number }[] }
+      let sent = 0
+      const all = links ?? []
+      for (let i = 0; i < all.length; i += 25) {
+        const res = await Promise.all(all.slice(i, i + 25).map((l) => tg('sendMessage', { chat_id: l.telegram_id, text, reply_markup: markup, disable_web_page_preview: true })))
+        sent += res.filter((r) => r.ok).length
+        if (i + 25 < all.length) await new Promise((r) => setTimeout(r, 1100)) // Telegram: ~30 билдирүү/сек
+      }
+      let group = false
+      if (course.tg_chat_id) {
+        const r = await tg('sendMessage', { chat_id: course.tg_chat_id, text, reply_markup: markup, disable_web_page_preview: true }) // темасыз = General
+        group = r.ok
+        if (!r.ok) console.error('tg group notify failed', r.description)
+      }
+      return json(200, { ok: true, sent, total: all.length, group })
+    }
+
     case 'homework.review': {
       if (!isUuid(body.id)) return json(400, { error: 'bad_id' })
       const status = body.status === 'accepted' ? 'accepted' : body.status === 'returned' ? 'returned' : null
