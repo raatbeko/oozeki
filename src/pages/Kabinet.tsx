@@ -7,6 +7,7 @@ import { useLang, useTr } from '../i18n'
 import { authedFetch, useAuth } from '../lib/auth'
 import { supabase } from '../lib/supabase'
 import { ADMIN_PATH } from '../lib/paths'
+import { CopyButton } from '../components/Prompt'
 import { DocIcon, lessonLabel, ProgramList } from '../components/Program'
 import {
   canOpen,
@@ -301,9 +302,28 @@ function inline(s: string, key: string): ReactNode[] {
   return out
 }
 
+/** ``` менен курчалган бөлүк — көчүрүү баскычы бар промпт, калганы кадимки текст. */
 function Body({ text }: { text: string }) {
+  const parts = text.replace(/\r\n/g, '\n').split(/^```[^\n]*\n([\s\S]*?)\n```[ \t]*$/m)
   return (
-    <div className="grid gap-3 text-[17px] leading-relaxed">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-3 text-[17px] leading-relaxed">
+      {parts.map((part, i) => (i % 2 ? <PromptBlock key={i} text={part} /> : <TextLines key={i} text={part} />))}
+    </div>
+  )
+}
+
+function PromptBlock({ text }: { text: string }) {
+  return (
+    <div className="rounded-xl border border-line bg-bg-soft p-4">
+      <p className="whitespace-pre-wrap break-words font-mono text-[14px] leading-relaxed">{text}</p>
+      <CopyButton text={text} className="mt-3" />
+    </div>
+  )
+}
+
+function TextLines({ text }: { text: string }) {
+  return (
+    <>
       {text.split('\n').map((line, i) => {
         if (!line.trim()) return null
         const h = /^(#{1,3})\s+(.*)$/.exec(line)
@@ -318,7 +338,7 @@ function Body({ text }: { text: string }) {
           )
         return <p key={i}>{inline(line, `p${i}`)}</p>
       })}
-    </div>
+    </>
   )
 }
 
