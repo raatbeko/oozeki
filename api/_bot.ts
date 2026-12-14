@@ -25,7 +25,7 @@ let menuSet = false
 /** Чаттын ылдыйындагы «Курс» баскычы мини-колдонмону ачат. Ар бир сервер ойгонгондо бир жолу коюлат. */
 export async function ensureMenuButton() {
   if (menuSet) return
-  const r = await tg('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Курс', web_app: { url: APP_URL } } })
+  const r = await tg('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Курс', web_app: { url: `${APP_URL}?pay=1` } } })
   menuSet = r.ok
   if (!r.ok) console.error('tg menu button failed', r.description)
 }
