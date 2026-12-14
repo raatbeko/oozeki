@@ -153,7 +153,7 @@ export async function buy(chatId: number, from: TgUser, linked: string | null): 
     if (r.body.url) {
       await say(
         chatId,
-        `«${o.title}» — ${som(o.price)}\n\n1. Төмөнкү баскычты басып, QR аркылуу төлөңүз.\n2. Төлөгөндөн кийин ушул чатка кайтыңыз — топтун шилтемеси өзү келет.\n\n` +
+        `«${o.title}» — ${som(o.price)}\n\n1. Төмөнкү баскычты басып, банкыңызды тандап төлөңүз.\n2. Төлөгөндөн кийин ушул чатка кайтыңыз — топтун шилтемеси өзү келет.\n\n` +
           `Шилтеме 30 мүнөт жарактуу. Убакыт өтүп кетсе, «${BTN.buy}» баскычын кайра басыңыз.`,
         { reply_markup: { inline_keyboard: [[{ text: `Төлөө · ${som(o.price)}`, url: r.body.url }]] } },
       )
