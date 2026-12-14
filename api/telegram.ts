@@ -6,13 +6,24 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { adminClient, badOrigin, getUser, json } from './_supa.js'
 import { waitUntil } from '@vercel/functions'
-import { BTN, botUsername, buy, ensureMenuButton, isBotAccount, linkedUser, menu, say, sendInvites, SITE, siteLogin, welcome } from './_bot.js'
+import { BTN, botUsername, buy, ensureMenuButton, isBotAccount, linkedUser, menu, paidChannels, paidMenu, say, sendInvites, SITE, siteLogin, welcome } from './_bot.js'
 import { tg, tgSecret, type TgUser } from './_tg.js'
 
 type Update = {
   message?: { chat: { id: number; type: string }; from?: TgUser; text?: string }
   chat_join_request?: { chat: { id: number; title?: string }; from: { id: number; username?: string }; user_chat_id?: number }
   my_chat_member?: { chat: { id: number; type: string; title?: string }; new_chat_member: { status: string } }
+}
+
+/** Бот ачкан аккаунтту күтүп турган код боюнча сайттагы аккаунтка кошот. */
+async function mergeInto(chatId: number, telegramId: number, done: string) {
+  const db = adminClient()
+  const { data: wait } = await db.from('tg_tokens').select('token,user_id').eq('telegram_id', telegramId).maybeSingle()
+  const r = wait ? await db.rpc('tg_merge', { p_token: wait.token, p_tg: telegramId }) : { data: 'expired', error: null }
+  if (r.error) throw new Error(`merge_${r.error.code}`)
+  if (wait && (r.data === 'merged' || r.data === 'same')) await sendInvites(wait.user_id, chatId, done)
+  else if (r.data === 'has_tg') await say(chatId, 'Ал аккаунтка башка Telegram байланган. Авторго жазыңыз.')
+  else await say(chatId, `Убакыт өтүп кетти. Кабинеттен баскычты кайра басыңыз.\n${SITE}/kabinet`)
 }
 
 async function onUpdate(u: Update) {
@@ -82,14 +93,19 @@ async function onUpdate(u: Update) {
         await say(m.chat.id, 'Бул Telegram башка сайт аккаунтуна байланган. Бир Telegram — бир аккаунт.\nАлмаштыруу керек болсо, авторго жазыңыз.')
         return
       }
-      // Боттон сатып алган адам сайтка почтасы менен кирди: курс ошол аккаунтка өтөт. Адегенде макулдугун сурайбыз —
-      // болбосо бирөөнүн шилтемесин баскан адам курсун башкага берип коёт.
-      const { data: target } = await db.from('profiles').select('email').eq('id', tok.user_id).maybeSingle()
       await db.from('tg_tokens').delete().eq('telegram_id', m.from.id)
       const { error } = await db
         .from('tg_tokens')
         .insert({ token: code, user_id: tok.user_id, telegram_id: m.from.id, expires_at: new Date(Date.now() + 10 * 60_000).toISOString() })
       if (error) throw new Error(`merge_token_${error.code}`)
+      // Ботту жөн гана ачып көргөн (эч нерсе албаган) — суроосуз байланат
+      if (!(await paidChannels(byTg.user_id)).length) {
+        await mergeInto(m.chat.id, m.from.id, 'Аккаунтуңуз байланды.')
+        return
+      }
+      // Боттон сатып алган адам сайтка почтасы менен кирди: курс ошол аккаунтка өтөт. Адегенде макулдугун сурайбыз —
+      // болбосо бирөөнүн шилтемесин баскан адам курсун башкага берип коёт.
+      const { data: target } = await db.from('profiles').select('email').eq('id', tok.user_id).maybeSingle()
       await say(m.chat.id, `Курсуңуз сайттагы ушул аккаунтка өтөт:\n${target?.email ?? '—'}\n\nБул сиздин почтаңызбы? Сиздики болсо гана макул болуңуз.`, {
         reply_markup: { keyboard: [[{ text: BTN.yes }], [{ text: BTN.no }]], resize_keyboard: true, one_time_keyboard: true },
       })
@@ -99,34 +115,24 @@ async function onUpdate(u: Update) {
       const { error } = await db.from('tg_links').insert({ user_id: tok.user_id, telegram_id: m.from.id, username: m.from.username ?? null })
       if (error) throw new Error(`link_${error.code}`)
     }
-    await sendInvites(tok.user_id, m.chat.id, 'Аккаунтуңуз байланды ✓')
+    await sendInvites(tok.user_id, m.chat.id, 'Аккаунтуңуз байланды.')
     return
   }
 
   if (text === BTN.no) {
     await db.from('tg_tokens').delete().eq('telegram_id', m.from.id)
-    await say(m.chat.id, 'Макул, эч нерсе өзгөргөн жок.', menu)
+    await say(m.chat.id, 'Макул, эч нерсе өзгөргөн жок.', paidMenu)
     return
   }
   if (text === BTN.yes) {
-    const { data: wait } = await db.from('tg_tokens').select('token,user_id').eq('telegram_id', m.from.id).maybeSingle()
-    const r = wait ? await db.rpc('tg_merge', { p_token: wait.token, p_tg: m.from.id }) : { data: 'expired', error: null }
-    if (r.error) throw new Error(`merge_${r.error.code}`)
-    if (wait && (r.data === 'merged' || r.data === 'same')) {
-      await say(m.chat.id, `Даяр ✓ Эми курс сайттагы аккаунтуңузда:\n${SITE}/kabinet`, menu)
-      await sendInvites(wait.user_id, m.chat.id)
-    } else if (r.data === 'has_tg') {
-      await say(m.chat.id, 'Ал аккаунтка башка Telegram байланган. Авторго жазыңыз.', menu)
-    } else {
-      await say(m.chat.id, `Убакыт өтүп кетти. Кабинеттен «Telegram байлоо» баскычын кайра басыңыз.\n${SITE}/kabinet`, menu)
-    }
+    await mergeInto(m.chat.id, m.from.id, `Даяр. Эми курс сайттагы аккаунтуңузда: ${SITE}/kabinet`)
     return
   }
 
   const uid = await linkedUser(m.from.id)
   if (text === BTN.buy || text === '/buy' || text === '/start buy') await buy(m.chat.id, m.from, uid)
   else if (text === BTN.site) await siteLogin(m.chat.id, uid)
-  else if (uid && text !== BTN.help) await sendInvites(uid, m.chat.id)
+  else if (uid && (text !== BTN.help || (await paidChannels(uid)).length)) await sendInvites(uid, m.chat.id)
   else await welcome(m.chat.id)
 }
 

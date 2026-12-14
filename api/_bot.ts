@@ -7,7 +7,7 @@ import { tg, type TgUser } from './_tg.js'
 
 export const SITE = 'https://oozeki.app'
 /** Ботто гана убактылуу баа (сом). null — тарифтин кадимки баасы. Сайттын баасына тийбейт. */
-export const BOT_PRICE: number | null = 50
+export const BOT_PRICE: number | null = null
 export const BTN = {
   buy: '💳 Курсту сатып алуу',
   my: '▶ Менин курсум',
@@ -19,6 +19,11 @@ export const BTN = {
 
 export const menu = {
   reply_markup: { keyboard: [[{ text: BTN.buy }], [{ text: BTN.my }, { text: BTN.site }], [{ text: BTN.help }]], resize_keyboard: true, is_persistent: true },
+}
+
+/** Төлөгөндөрдүн менюсу: сатып алуу баскычы жок. */
+export const paidMenu = {
+  reply_markup: { keyboard: [[{ text: BTN.my }, { text: BTN.site }], [{ text: BTN.help }]], resize_keyboard: true, is_persistent: true },
 }
 
 export const APP_URL = `${SITE}/tgapp.html`
@@ -90,7 +95,7 @@ export async function welcome(chatId: number) {
 }
 
 /** Колдонуучунун Telegram-каналы бар курстары (төлөнгөн). */
-async function paidChannels(userId: string) {
+export async function paidChannels(userId: string) {
   const { data, error } = await adminClient().from('enrollments').select('level, courses!inner(id,title_ky,tg_chat_id)').eq('user_id', userId).gt('level', 0)
   if (error) throw new Error(`enrollments_${error.code}`)
   return (data ?? [])
@@ -111,22 +116,23 @@ export async function groupLink(userId: string, chat: number): Promise<string | 
 }
 
 export async function sendInvites(userId: string, chatId: number, intro = '') {
-  const head = intro ? `${intro}\n\n` : ''
   const courses = await paidChannels(userId)
   if (!courses.length) {
-    await say(chatId, `${head}Сизде төлөнгөн курс азырынча жок. Сатып алуу үчүн «${BTN.buy}» баскычын басыңыз.`, menu)
+    await say(chatId, `${intro ? `${intro}\n\n` : ''}Сизде төлөнгөн курс азырынча жок. Сатып алуу үчүн «${BTN.buy}» баскычын басыңыз.`, menu)
     return
   }
+  // Өзүнчө билдирүү: менюну алмаштырат (бир билдирүүдө меню менен шилтеме баскычы чогуу болбойт)
+  await say(chatId, `${intro ? `${intro}\n` : ''}✅ Төлөнгөн: ${courses.map((c) => `«${c.title_ky}»`).join(', ')}`, paidMenu)
   const buttons: { text: string; url: string }[][] = []
   for (const c of courses) {
     const url = await groupLink(userId, c.tg_chat_id)
     if (url) buttons.push([{ text: `▶ ${c.title_ky}`, url }])
   }
   if (!buttons.length) {
-    await say(chatId, `${head}Топтун шилтемеси түзүлгөн жок. Бир аздан кийин «${BTN.my}» баскычын басыңыз же авторго жазыңыз.`, menu)
+    await say(chatId, `Топтун шилтемеси түзүлгөн жок. Бир аздан кийин «${BTN.my}» баскычын басыңыз же авторго жазыңыз.`, paidMenu)
     return
   }
-  const sent = await say(chatId, `${head}Төмөнкү баскычты басып, «Кошулууга арыз» жөнөтүңүз — бот дароо кабыл алат.`, {
+  const sent = await say(chatId, `Топко кирүү үчүн төмөнкү баскычты басып, «Кошулууга арыз» жөнөтүңүз — бот дароо кабыл алат.`, {
     reply_markup: { inline_keyboard: buttons },
   })
   if (!sent.ok) console.error('tg invite not sent', sent.description)
@@ -185,7 +191,7 @@ export async function buy(chatId: number, from: TgUser, linked: string | null): 
       )
       return
     }
-    if (r.body.error === 'already_open') return await sendInvites(uid, chatId, 'Бул курс сизде ачык, кайра төлөбөңүз ✓')
+    if (r.body.error === 'already_open') return await sendInvites(uid, chatId, 'Бул курс сизде ачык, кайра төлөбөңүз.')
     await say(chatId, BUY_ERRORS[r.body.error ?? ''] ?? BUY_RETRY, menu)
   } catch (e) {
     console.error('bot buy failed', e instanceof Error ? e.message : 'unknown')

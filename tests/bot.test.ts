@@ -81,7 +81,7 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
     if (url.pathname.endsWith('tg_merge')) {
       const w = t.tg_tokens.find((x) => x.token === body.p_token)!
       t.tg_links[0].user_id = w.user_id
-      t.enrollments[0].user_id = w.user_id
+      if (t.enrollments[0]?.user_id === U1) t.enrollments[0].user_id = w.user_id
       t.tg_tokens = []
       return res('merged')
     }
@@ -156,7 +156,7 @@ test('төлөм өткөндө топтун шилтемеси келет, ар
   await update(join)
   assert.ok(sent.some((s) => s.method === 'approveChatJoinRequest'))
   await msg(BTN.buy) // кайра төлөтпөйт
-  assert.match(lastJson(), /кайра төлөбөңүз/)
+  assert.ok(sent.some((x) => /кайра төлөбөңүз/.test(String(x.body.text)) && /Төлөнгөн/.test(String(x.body.text))))
   assert.equal(finik.length, 1)
 })
 
@@ -235,4 +235,22 @@ test('Finik барагы өзгөрсө — банксыз, бирок төлө�
   finikHtml = '<html></html>'
   const b = await mini('buy')
   assert.deepEqual([b.status, b.body.banks, b.body.qr, b.body.url], [200, [], null, pay])
+})
+
+test('сайттан алган адам ботту мурун ачып көрсө да суроосуз байланат жана «Төлөнгөн» көрөт', async () => {
+  await msg(BTN.buy) // бош бот аккаунту
+  t.enrollments.push({ user_id: 'g1', course_id: 'cc', level: 1 })
+  const code = 'd'.repeat(24)
+  t.tg_tokens.push({ token: code, user_id: 'g1', expires_at: new Date(Date.now() + 1e6).toISOString() })
+  sent = []
+  await msg(`/start ${code}`)
+  assert.equal(t.tg_links[0].user_id, 'g1')
+  const texts = sent.filter((s) => s.method === 'sendMessage').map((s) => JSON.stringify(s.body))
+  assert.equal(texts.length, 2)
+  assert.match(texts[0], /✅ Төлөнгөн/)
+  assert.doesNotMatch(texts[0], /сатып алуу/) // төлөгөндүн менюсунда сатып алуу жок
+  assert.match(texts[1], /t\.me\/\+inv/)
+  assert.equal((await mini('state')).body.paid, true)
+  await msg(BTN.help)
+  assert.doesNotMatch(lastJson(), /сатып алуу/)
 })
