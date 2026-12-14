@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="ky">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex" />
+    <title>oozeki</title>
+    <script src="/telegram-web-app.js"></script>
+    <style>
+      :root { --bg: #f4ecdd; --surface: #fbf7ef; --ink: #23201b; --muted: #6b6256; --line: #ddd0b8; --accent: #c2452f; color-scheme: light }
+      [data-theme='dark'] { --bg: #171410; --surface: #26211a; --ink: #efe9dd; --muted: #a59c8d; --line: #38322a; --accent: #d0533a; color-scheme: dark }
+      * { box-sizing: border-box; margin: 0 }
+      body { background: var(--bg); color: var(--ink); font: 16px/1.45 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; -webkit-tap-highlight-color: transparent }
+      main { max-width: 480px; margin: 0 auto; padding: 24px 18px 120px }
+      h1 { font: 700 30px/1.12 'PT Serif', Georgia, serif; text-wrap: balance }
+      h2 { font: 700 20px/1.25 'PT Serif', Georgia, serif; margin: 30px 0 6px }
+      p { margin-top: 10px; color: var(--muted) }
+      ul { list-style: none; padding: 0 }
+      .mods li { display: flex; gap: 12px; padding: 13px 0; border-bottom: 1px solid var(--line) }
+      .mods li span:first-child { flex: 1 }
+      .mods li span:last-child { color: var(--muted); font-size: 14px; white-space: nowrap }
+      .feat li { padding: 5px 0 5px 22px; position: relative }
+      .feat li::before { content: '✓'; position: absolute; left: 0; color: var(--accent); font-weight: 700 }
+      .bar { position: fixed; inset: auto 0 0; background: var(--bg); border-top: 1px solid var(--line); padding: 12px 18px calc(12px + env(safe-area-inset-bottom)) }
+      .bar > div { max-width: 480px; margin: 0 auto }
+      .old { color: var(--muted); font-size: 14px; text-align: center; margin-bottom: 8px }
+      button { font: inherit; color: inherit; cursor: pointer }
+      .btn { display: block; width: 100%; min-height: 52px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font-weight: 600; font-size: 17px; padding: 0 16px }
+      .btn:disabled { opacity: 0.6 }
+      .btn.alt { background: var(--surface); color: var(--ink); border: 1px solid var(--line); margin-top: 10px }
+      .link { background: none; border: 0; color: var(--accent); text-decoration: underline; min-height: 44px; padding: 0; margin-top: 10px }
+      .banks { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 18px }
+      .banks button { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 8px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; text-align: left; font-size: 15px; overflow-wrap: anywhere }
+      .banks img { width: 28px; height: 28px; border-radius: 6px; flex: none }
+      .qr { display: block; width: min(100%, 280px); margin: 16px auto 0; background: #fff; border-radius: 8px; padding: 10px }
+      .wait { margin-top: 18px; padding: 14px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; color: var(--ink) }
+      .err { color: var(--accent); margin-top: 12px }
+      [hidden] { display: none !important }
+    </style>
+  </head>
+  <body>
+    <main id="app" aria-live="polite"><p>Ачылып жатат…</p></main>
+    <div class="bar" id="bar" hidden><div></div></div>
+    <script>
+      const tg = window.Telegram.WebApp
+      const app = document.getElementById('app')
+      const bar = document.getElementById('bar')
+      const phone = ['android', 'android_x', 'ios'].includes(tg.platform)
+      let state = null
+      let timer = 0
+      let openedAt = 0
+
+      const ERR = {
+        receipt_pending: 'Сиздин чегиңиз текшерилип жатат. Кайра төлөбөңүз.',
+        rate_limited: 'Өтө көп аракет. 10 мүнөттөн кийин кайра басыңыз.',
+        auth: 'Бул баракты Telegram-боттон ачыңыз: @oozeki_bot',
+      }
+      const RETRY = 'Азыр ачылган жок. Интернетти текшерип, кайра басыңыз.'
+
+      async function api(op) {
+        const r = await fetch('/api/miniapp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op, initData: tg.initData }) })
+        const j = await r.json().catch(() => ({}))
+        if (!r.ok) throw Object.assign(new Error(j.error || 'server'), { code: j.error })
+        return j
+      }
+      const som = (n) => String(n).replace(/\B(?=(\d{3})+$)/g, ' ') + ' сом'
+      /** Элемент түзөт; текст дайыма textContent аркылуу — HTML киргизилбейт */
+      function el(tag, props, ...kids) {
+        const e = Object.assign(document.createElement(tag), props)
+        e.append(...kids.filter((k) => k !== null && k !== undefined))
+        return e
+      }
+      function show(nodes, foot) {
+        app.replaceChildren(...nodes.filter(Boolean))
+        bar.hidden = !foot
+        if (foot) bar.firstElementChild.replaceChildren(...foot.filter(Boolean))
+      }
+      /** Баскыч: иштеп жатканда өчөт, ката чыкса астына жазылат */
+      function action(text, cls, run) {
+        const b = el('button', { type: 'button', className: cls, textContent: text })
+        b.onclick = async () => {
+          b.disabled = true
+          b.parentNode.querySelector('.err')?.remove()
+          try {
+            await run()
+          } catch (e) {
+            b.after(el('p', { className: 'err', textContent: ERR[e.code] || RETRY }))
+          }
+          b.disabled = false
+        }
+        return b
+      }
+
+      function home() {
+        stop()
+        tg.BackButton.hide()
+        const s = state
+        show(
+          [
+            el('h1', { textContent: s.title }),
+            s.about && el('p', { textContent: s.about }),
+            s.modules.length && el('h2', { textContent: 'Программа' }),
+            el('ul', { className: 'mods' }, ...s.modules.map((m) => el('li', {}, el('span', { textContent: m.title }), el('span', { textContent: m.videos ? m.videos + ' видео' : '' })))),
+            el('h2', { textContent: 'Эмне аласыз' }),
+            el('ul', { className: 'feat' }, ...s.features.map((f) => el('li', { textContent: f }))),
+            action('Сайттан мурун сатып алдым', 'link', async () => tg.openLink('https://oozeki.app/kabinet')),
+          ],
+          [s.old > s.price && el('div', { className: 'old', textContent: 'Мурунку баасы ' + som(s.old) }), action('Сатып алуу · ' + som(s.price), 'btn', buy)],
+        )
+      }
+
+      async function buy() {
+        let p
+        try {
+          p = await api('buy')
+        } catch (e) {
+          if (e.code === 'already_open') return load()
+          throw e
+        }
+        openedAt = Date.now()
+        tg.BackButton.show()
+        const wait = el('p', { className: 'wait', hidden: true, textContent: '⏳ Төлөмдү күтүп жатабыз. Төлөгөндөн кийин ушул жерге кайтыңыз — курс өзү ачылат.' })
+        const qr = p.qr && el('img', { className: 'qr', src: p.qr, alt: 'Төлөм үчүн QR', hidden: phone })
+        const banks = p.banks.map((b) => {
+          const btn = el('button', { type: 'button' }, el('img', { src: b.icon, alt: '' }), el('span', { textContent: b.name }))
+          btn.onclick = () => {
+            wait.hidden = false
+            tg.openLink(b.url)
+          }
+          return btn
+        })
+        show([
+          el('h1', { textContent: phone && banks.length ? 'Банкыңызды тандаңыз' : 'QR менен төлөңүз' }),
+          el('p', { textContent: som(state.price) + '. ' + (phone && banks.length ? 'Банктын колдонмосу ачылат, төлөмдү ошол жерден ырастаңыз.' : 'Телефонуңуздагы банк колдонмосу менен QR\'ды сканерлеңиз.') }),
+          wait,
+          !phone && qr,
+          phone && banks.length ? el('div', { className: 'banks' }, ...banks) : null,
+          phone && qr && el('button', { type: 'button', className: 'link', textContent: 'QR код менен төлөө', onclick: () => (qr.hidden = !qr.hidden) }),
+          phone && qr,
+          (!p.qr || !banks.length) && action('Finik төлөм барагын ачуу', 'btn alt', async () => {
+            wait.hidden = false
+            tg.openLink(p.url)
+          }),
+        ])
+        window.scrollTo(0, 0)
+        stop()
+        timer = setInterval(check, 3000)
+      }
+
+      async function check() {
+        if (document.hidden) return
+        if (Date.now() - openedAt > 25 * 60000) return home() // заказ 30 мүнөт жашайт
+        try {
+          const s = await api('state')
+          if (s.paid && timer) {
+            state = s
+            tg.HapticFeedback.notificationOccurred('success')
+            paid(true)
+          }
+        } catch {
+          /* кийинки аракетте */
+        }
+      }
+      function stop() {
+        clearInterval(timer)
+        timer = 0
+      }
+
+      function paid(fresh) {
+        stop()
+        tg.BackButton.hide()
+        show([
+          el('h1', { textContent: fresh ? 'Төлөм келди, курс ачылды 🎉' : state.title }),
+          el('p', { textContent: 'Сабактар жабык Telegram-топто. Кирүү үчүн «Кошулууга арыз» жөнөтүңүз, бот дароо кабыл алат.' }),
+          el('div', { style: 'margin-top:22px' },
+            action('Топко кирүү', 'btn', async () => tg.openTelegramLink((await api('join')).url)),
+            action('Сайттан көрүү', 'btn alt', async () => tg.openLink((await api('site')).url)),
+          ),
+          el('h2', { textContent: 'Программа' }),
+          el('ul', { className: 'mods' }, ...state.modules.map((m) => el('li', {}, el('span', { textContent: m.title }), el('span', { textContent: m.videos ? m.videos + ' видео' : '' })))),
+        ])
+      }
+
+      async function load() {
+        try {
+          state = await api('state')
+          if (state.paid) return paid(false)
+          home()
+          if (new URLSearchParams(location.search).has('pay')) bar.querySelector('.btn').click()
+        } catch (e) {
+          show([el('p', { className: 'err', textContent: ERR[e.code] || RETRY }), e.code !== 'auth' && el('button', { type: 'button', className: 'btn alt', textContent: 'Кайра ачуу', onclick: load })])
+        }
+      }
+
+      function theme() {
+        document.documentElement.dataset.theme = tg.colorScheme
+        const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()
+        if (tg.isVersionAtLeast('6.1')) {
+          tg.setHeaderColor(bg)
+          tg.setBackgroundColor(bg)
+        }
+      }
+      tg.onEvent('themeChanged', theme)
+      tg.BackButton.onClick(home)
+      document.addEventListener('visibilitychange', () => timer && check())
+      theme()
+      tg.ready()
+      tg.expand()
+      load()
+    </script>
+  </body>
+</html>

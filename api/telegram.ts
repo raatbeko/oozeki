@@ -5,8 +5,9 @@
 // Каналга кирүү арыз аркылуу гана: бот арыз берген адам курсту сатып алганын текшерип, кабыл алат же четке кагат.
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { adminClient, badOrigin, getUser, json } from './_supa.js'
-import { BTN, botUsername, buy, isBotAccount, menu, say, sendInvites, SITE, siteLogin, welcome, type TgUser } from './_bot.js'
-import { tg, tgSecret } from './_tg.js'
+import { waitUntil } from '@vercel/functions'
+import { BTN, botUsername, buy, ensureMenuButton, isBotAccount, linkedUser, menu, say, sendInvites, SITE, siteLogin, welcome } from './_bot.js'
+import { tg, tgSecret, type TgUser } from './_tg.js'
 
 type Update = {
   message?: { chat: { id: number; type: string }; from?: TgUser; text?: string }
@@ -55,6 +56,7 @@ async function onUpdate(u: Update) {
 
   const m = u.message
   if (!m || m.chat.type !== 'private' || !m.from) return
+  waitUntil(ensureMenuButton())
   const text = (m.text ?? '').trim()
   const start = /^\/start(?:\s+([A-Za-z0-9_-]{16,64}))?$/.exec(text)
   const code = start?.[1]
@@ -121,11 +123,10 @@ async function onUpdate(u: Update) {
     return
   }
 
-  const { data: link, error: linkErr } = await db.from('tg_links').select('user_id').eq('telegram_id', m.from.id).maybeSingle()
-  if (linkErr) throw new Error(`link_read_${linkErr.code}`)
-  if (text === BTN.buy || text === '/buy' || text === '/start buy') await buy(m.chat.id, m.from, link?.user_id ?? null)
-  else if (text === BTN.site) await siteLogin(m.chat.id, link?.user_id ?? null)
-  else if (link && text !== BTN.help) await sendInvites(link.user_id, m.chat.id)
+  const uid = await linkedUser(m.from.id)
+  if (text === BTN.buy || text === '/buy' || text === '/start buy') await buy(m.chat.id, m.from, uid)
+  else if (text === BTN.site) await siteLogin(m.chat.id, uid)
+  else if (uid && text !== BTN.help) await sendInvites(uid, m.chat.id)
   else await welcome(m.chat.id)
 }
 

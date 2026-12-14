@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto'
 import { adminClient } from './_supa.js'
 import { createOrder } from './_order.js'
-import { tg } from './_tg.js'
+import { tg, type TgUser } from './_tg.js'
 
 export const SITE = 'https://oozeki.app'
 export const BTN = {
@@ -17,6 +17,17 @@ export const BTN = {
 
 export const menu = {
   reply_markup: { keyboard: [[{ text: BTN.buy }], [{ text: BTN.my }, { text: BTN.site }], [{ text: BTN.help }]], resize_keyboard: true, is_persistent: true },
+}
+
+export const APP_URL = `${SITE}/tgapp.html`
+
+let menuSet = false
+/** Чаттын ылдыйындагы «Курс» баскычы мини-колдонмону ачат. Ар бир сервер ойгонгондо бир жолу коюлат. */
+export async function ensureMenuButton() {
+  if (menuSet) return
+  const r = await tg('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Курс', web_app: { url: APP_URL } } })
+  menuSet = r.ok
+  if (!r.ok) console.error('tg menu button failed', r.description)
 }
 
 let botName: string | null = null
@@ -33,9 +44,9 @@ export const say = (chatId: number, text: string, extra: Record<string, unknown>
 const som = (n: number) => `${String(n).replace(/\B(?=(\d{3})+$)/g, ' ')} сом`
 
 /** Ботто сатылган курс: жарыяланган, Telegram-тобу бар, эң төмөнкү активдүү тариф. */
-async function offer() {
+export async function offer() {
   const db = adminClient()
-  const { data: c, error } = await db.from('courses').select('id,title_ky').eq('published', true).not('tg_chat_id', 'is', null).limit(1).maybeSingle()
+  const { data: c, error } = await db.from('courses').select('id,title_ky,description_ky,tg_chat_id').eq('published', true).not('tg_chat_id', 'is', null).limit(1).maybeSingle()
   if (error) throw new Error(`offer_${error.code}`)
   if (!c) return null
   const { data: t, error: tErr } = await db
@@ -48,7 +59,16 @@ async function offer() {
     .maybeSingle()
   if (tErr) throw new Error(`offer_${tErr.code}`)
   if (!t) return null
-  return { id: c.id as string, title: c.title_ky as string, level: t.level as number, price: t.price_som as number, old: t.old_price_som as number | null, features: (t.features_ky ?? []) as string[] }
+  return {
+    id: c.id as string,
+    title: c.title_ky as string,
+    about: (c.description_ky ?? '') as string,
+    chat: c.tg_chat_id as number,
+    level: t.level as number,
+    price: t.price_som as number,
+    old: t.old_price_som as number | null,
+    features: (t.features_ky ?? []) as string[],
+  }
 }
 
 export async function welcome(chatId: number) {
@@ -76,7 +96,18 @@ async function paidChannels(userId: string) {
     .filter((c): c is { id: string; title_ky: string; tg_chat_id: number } => !!c?.tg_chat_id)
 }
 
-/** Ар бир каналга жеке шилтеме: арыз аркылуу гана, 1 күн жарактуу. */
+/** Жабык топко жеке шилтеме: арыз аркылуу гана, 1 күн жарактуу. */
+export async function groupLink(userId: string, chat: number): Promise<string | null> {
+  const r = await tg<{ invite_link: string }>('createChatInviteLink', {
+    chat_id: chat,
+    name: `oozeki ${userId.slice(0, 8)}`,
+    creates_join_request: true,
+    expire_date: Math.floor(Date.now() / 1000) + 86400,
+  })
+  if (!r.ok) console.error('tg invite failed', chat, r.description)
+  return r.result?.invite_link ?? null
+}
+
 export async function sendInvites(userId: string, chatId: number, intro = '') {
   const head = intro ? `${intro}\n\n` : ''
   const courses = await paidChannels(userId)
@@ -86,14 +117,8 @@ export async function sendInvites(userId: string, chatId: number, intro = '') {
   }
   const buttons: { text: string; url: string }[][] = []
   for (const c of courses) {
-    const link = await tg<{ invite_link: string }>('createChatInviteLink', {
-      chat_id: c.tg_chat_id,
-      name: `oozeki ${userId.slice(0, 8)}`,
-      creates_join_request: true,
-      expire_date: Math.floor(Date.now() / 1000) + 86400,
-    })
-    if (link.ok && link.result) buttons.push([{ text: `▶ ${c.title_ky}`, url: link.result.invite_link }])
-    else console.error('tg invite failed', c.id, link.description)
+    const url = await groupLink(userId, c.tg_chat_id)
+    if (url) buttons.push([{ text: `▶ ${c.title_ky}`, url }])
   }
   if (!buttons.length) {
     await say(chatId, `${head}Топтун шилтемеси түзүлгөн жок. Бир аздан кийин «${BTN.my}» баскычын басыңыз же авторго жазыңыз.`, menu)
@@ -111,15 +136,14 @@ export async function isBotAccount(userId: string): Promise<boolean> {
   return data.user?.app_metadata?.tg_bot === true
 }
 
-export interface TgUser {
-  id: number
-  username?: string
-  first_name?: string
-  last_name?: string
+export async function linkedUser(telegramId: number): Promise<string | null> {
+  const { data, error } = await adminClient().from('tg_links').select('user_id').eq('telegram_id', telegramId).maybeSingle()
+  if (error) throw new Error(`link_read_${error.code}`)
+  return (data?.user_id as string | undefined) ?? null
 }
 
 /** Telegram'дан жаңы аккаунт. Эки билдирүү катар келсе — биринчиси калат (tg_links.telegram_id уникалдуу). */
-async function createAccount(u: TgUser): Promise<string> {
+export async function ensureUser(u: TgUser): Promise<string> {
   const db = adminClient()
   // Кокус бөлүк керек: болбосо бирөө ушул даректи алдын ала каттап коюшу мүмкүн
   const { data, error } = await db.auth.admin.createUser({
@@ -147,15 +171,15 @@ export async function buy(chatId: number, from: TgUser, linked: string | null): 
   try {
     const o = await offer()
     if (!o) return await welcome(chatId)
-    const uid = linked ?? (await createAccount(from))
+    const uid = linked ?? (await ensureUser(from))
     const bot = await botUsername()
     const r = await createOrder({ uid, courseId: o.id, level: o.level, lang: 'ky', redirect: bot ? `https://t.me/${bot}` : undefined })
     if (r.body.url) {
       await say(
         chatId,
-        `«${o.title}» — ${som(o.price)}\n\n1. Төмөнкү баскычты басып, банкыңызды тандап төлөңүз.\n2. Төлөгөндөн кийин ушул чатка кайтыңыз — топтун шилтемеси өзү келет.\n\n` +
+        `«${o.title}» — ${som(o.price)}\n\n1. Төмөнкү баскычты басып, банкыңызды тандап төлөңүз. Баары ушул Telegram'дын ичинде ачылат.\n2. Төлөгөндөн кийин ушул чатка кайтыңыз — топтун шилтемеси өзү келет.\n\n` +
           `Шилтеме 30 мүнөт жарактуу. Убакыт өтүп кетсе, «${BTN.buy}» баскычын кайра басыңыз.`,
-        { reply_markup: { inline_keyboard: [[{ text: `Төлөө · ${som(o.price)}`, url: r.body.url }]] } },
+        { reply_markup: { inline_keyboard: [[{ text: `Төлөө · ${som(o.price)}`, web_app: { url: `${APP_URL}?pay=1` } }], [{ text: 'Ачылбаса: Finik барагы', url: r.body.url }]] } },
       )
       return
     }
@@ -167,31 +191,41 @@ export async function buy(chatId: number, from: TgUser, linked: string | null): 
   }
 }
 
-/** Бот ачкан аккаунтка — бир жолку кирүү шилтемеси. Google аккаунту барлар кадимкидей кирет. */
+/** Бот ачкан аккаунтка — бир жолку кирүү шилтемеси. Google аккаунту барларга — кадимки кабинет. Ката болсо — null. */
+export async function loginLink(userId: string): Promise<string | null> {
+  const db = adminClient()
+  const { data } = await db.auth.admin.getUserById(userId)
+  const u = data.user
+  if (!u?.email) return null
+  if (u.app_metadata?.tg_bot !== true) return `${SITE}/kabinet`
+  const link = await db.auth.admin.generateLink({ type: 'magiclink', email: u.email })
+  const hash = link.data?.properties?.hashed_token
+  if (link.error || !hash) {
+    console.error('tg site login failed', link.error?.code)
+    return null
+  }
+  return `${SITE}/tg#${hash}`
+}
+
 export async function siteLogin(chatId: number, userId: string | null) {
   if (!userId) {
     await say(chatId, 'Адегенде курсту сатып алыңыз — анан сайтка ушул жерден кире аласыз.', menu)
     return
   }
-  const db = adminClient()
-  const { data } = await db.auth.admin.getUserById(userId)
-  const u = data.user
-  if (!u?.email || u.app_metadata?.tg_bot !== true) {
-    await say(chatId, `Сайтка Google аккаунтуңуз менен кириңиз:\n${SITE}/kabinet`, menu)
+  const url = await loginLink(userId)
+  if (!url) {
+    await say(chatId, 'Шилтеме түзүлгөн жок. Бир аздан кийин кайра басыңыз.', menu)
     return
   }
-  const link = await db.auth.admin.generateLink({ type: 'magiclink', email: u.email })
-  const hash = link.data?.properties?.hashed_token
-  if (link.error || !hash) {
-    console.error('tg site login failed', link.error?.code)
-    await say(chatId, 'Шилтеме түзүлгөн жок. Бир аздан кийин кайра басыңыз.', menu)
+  if (!url.includes('#')) {
+    await say(chatId, `Сайтка Google аккаунтуңуз менен кириңиз:\n${url}`, menu)
     return
   }
   await say(
     chatId,
     'Сайтка эки жол менен кирсе болот.\n\n1. Telegram аркылуу: төмөнкү баскычты басыңыз. Шилтеме бир жолку, башкага бербеңиз.\n\n' +
       `2. Почта аркылуу: ${SITE}/kabinet барагына Google менен кирип, «Telegram байлоо» баскычын басыңыз. Курс почтаңыздагы аккаунтка өтөт.`,
-    { reply_markup: { inline_keyboard: [[{ text: '🌐 Сайтка кирүү', url: `${SITE}/tg#${hash}` }]] } },
+    { reply_markup: { inline_keyboard: [[{ text: '🌐 Сайтка кирүү', url }]] } },
   )
 }
 

@@ -169,6 +169,23 @@ export async function createFinikPayment(cfg: FinikConfig, p: NewPayment, doFetc
   return url.href
 }
 
+/**
+ * Finik төлөм барагынан банктардын шилтемелерин алат: мини-колдонмо аларды өзү көрсөтөт.
+ * (Барактын өзүн сырттан ачса, телефон аны дароо Finik колдонмосуна берип коёт.) Finik баракты өзгөртсө — бош тизме.
+ */
+export function parseBanks(html: string): { banks: { name: string; url: string; icon: string }[]; qr: string | null } {
+  const text = (v: string) => v.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+  const banks: { name: string; url: string; icon: string }[] = []
+  for (const [a] of html.matchAll(/<a\b[^>]*\bservice-link\b[^>]*>[\s\S]*?<\/a>/g)) {
+    const name = /\bid="([^"]{1,40})"/.exec(a)?.[1]
+    const url = /\bhref="(https:\/\/[^"\s]+)"/.exec(a)?.[1]
+    const icon = /<img\b[^>]*\bsrc="(https:\/\/images\.averspay\.kg\/[^"\s]+)"/.exec(a)?.[1]
+    if (name && url?.includes('#') && icon) banks.push({ name: text(name), url: text(url), icon })
+  }
+  const qr = /\bdata-qr-image-url="(\/qr\?[^"\s]+)"/.exec(html)?.[1]
+  return { banks, qr: qr ? `https://qr.finik.kg${text(qr)}` : null }
+}
+
 export interface WebhookEvent {
   eventId: string
   transactionId: string

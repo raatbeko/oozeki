@@ -1,7 +1,7 @@
 // npx tsx --test tests/bot.test.ts
 // Telegram, Supabase жана Finik — баары алмаштырылган fetch; чыныгы сервиске эч нерсе кетпейт.
 import assert from 'node:assert/strict'
-import { generateKeyPairSync } from 'node:crypto'
+import { createHmac, generateKeyPairSync } from 'node:crypto'
 import { beforeEach, test } from 'node:test'
 
 Object.assign(process.env, {
@@ -17,7 +17,8 @@ Object.assign(process.env, {
 })
 const { POST } = await import('../api/telegram.ts')
 const { sendPaidInvite, BTN } = await import('../api/_bot.ts')
-const { tgSecret } = await import('../api/_tg.ts')
+const { tgSecret, verifyInitData } = await import('../api/_tg.ts')
+const { POST: MINI } = await import('../api/miniapp.ts')
 
 type Row = Record<string, unknown>
 const U1 = '00000000-0000-4000-8000-000000000001'
@@ -27,17 +28,23 @@ let sent: { method: string; body: Row }[]
 let finik: Row[]
 let rejectTgRedirect: boolean
 const pay = 'https://qr.finik.kg/abc'
+let finikHtml = ''
+const bankHtml = `<a id="MBANK" href="https://app.mbank.kg/qr/#0002x&amp;y" class="service-link" data-has-custom-schema="false">
+  <img class="logo" src="https://images.averspay.kg/images/services/mbank-90-90.png" alt="" /> MBANK <img class="icon" src="/images/icon.png" /></a>
+  <a id="X" href="javascript:alert(1)#" class="service-link"><img src="https://images.averspay.kg/x.png" /></a>
+  <img data-qr-image-url="/qr?data=abc">`
 
 beforeEach(() => {
   t = {
     courses: [{ id: 'cc', title_ky: 'Курс', title_ru: 'Курс', published: true, tg_chat_id: -100 }],
     tariffs: [{ id: 'tar', course_id: 'cc', level: 1, price_som: 1990, old_price_som: 3000, features_ky: ['Сабактар'], active: true }],
-    tg_links: [], tg_tokens: [], enrollments: [], payments: [], finik_orders: [], profiles: [],
+    modules: [{ course_id: 'cc', title_ky: 'М1', lessons: [{ kind: 'video' }, { kind: 'homework' }] }], tg_links: [], tg_tokens: [], enrollments: [], payments: [], finik_orders: [], profiles: [],
   }
   users = []
   sent = []
   finik = []
   rejectTgRedirect = false
+  finikHtml = bankHtml
 })
 
 const res = (b: unknown, status = 200, headers: Record<string, string> = {}) => new Response(b === null ? null : JSON.stringify(b), { status, headers: { 'content-type': 'application/json', ...headers } })
@@ -56,6 +63,7 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
     if (rejectTgRedirect && String(body.RedirectUrl).includes('t.me')) return res({ message: 'bad redirect' }, 400)
     return new Response(null, { status: 302, headers: { location: pay } })
   }
+  if (url.host === 'qr.finik.kg') return new Response(finikHtml)
   assert.equal(url.host, 'db.test')
   if (url.pathname === '/auth/v1/admin/users') {
     const u = { id: U1.replace(/1$/, String(users.length + 1)), email: String(body.email), app_metadata: body.app_metadata as Row }
@@ -183,4 +191,48 @@ test('почтага байлоо: макулдуксуз өтпөйт, «Ооб
 test('туура эмес сыр — 401', async () => {
   const r = await POST(new Request('https://oozeki.app/api/telegram', { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': 'x' }, body: '{}' }))
   assert.equal(r.status, 401)
+})
+
+const sign = (id: number, age = 0, token = 'T') => {
+  const q = new URLSearchParams({ auth_date: String(Math.floor(Date.now() / 1000) - age), query_id: 'q', user: JSON.stringify({ id, first_name: 'Айбек' }) })
+  const key = createHmac('sha256', 'WebAppData').update(token).digest()
+  q.set('hash', createHmac('sha256', key).update([...q].map(([k, v]) => `${k}=${v}`).sort().join('\n')).digest('hex'))
+  return q.toString()
+}
+const mini = async (op: string, initData = sign(7)) => {
+  const r = await MINI(new Request('https://oozeki.app/api/miniapp', { method: 'POST', body: JSON.stringify({ op, initData }) }))
+  return { status: r.status, body: (await r.json()) as Record<string, unknown> }
+}
+
+test('initData: жалган, эскирген жана өзгөртүлгөн кол тамга өтпөйт', async () => {
+  assert.equal(verifyInitData(sign(7))?.id, 7)
+  assert.equal(verifyInitData(sign(7, 0, 'башка')), null)
+  assert.equal(verifyInitData(sign(7, 90_000)), null)
+  assert.equal(verifyInitData(sign(7).replace('%22id%22%3A7', '%22id%22%3A8')), null)
+  assert.equal(verifyInitData(''), null)
+  assert.equal((await mini('state', 'x')).status, 401)
+})
+
+test('мини-колдонмо: көрүү → сатып алуу (банктар) → төлөнгөндө топ', async () => {
+  const s = await mini('state')
+  assert.equal(s.body.paid, false)
+  assert.equal(s.body.price, 1990)
+  assert.deepEqual(s.body.modules, [{ title: 'М1', videos: 1 }])
+  assert.equal(users.length, 0) // көрүү эле аккаунт ачпайт
+  assert.equal((await mini('join')).status, 403)
+  const b = await mini('buy')
+  assert.deepEqual(b.body.banks, [{ name: 'MBANK', url: 'https://app.mbank.kg/qr/#0002x&y', icon: 'https://images.averspay.kg/images/services/mbank-90-90.png' }])
+  assert.equal(b.body.qr, 'https://qr.finik.kg/qr?data=abc')
+  t.enrollments.push({ user_id: U1, course_id: 'cc', level: 1 })
+  assert.equal((await mini('state')).body.paid, true)
+  assert.equal((await mini('state', sign(8))).body.paid, false)
+  assert.equal((await mini('join')).body.url, 'https://t.me/+inv')
+  assert.match(String((await mini('site')).body.url), /\/tg#h{40}/)
+  assert.equal((await mini('buy')).body.error, 'already_open')
+})
+
+test('Finik барагы өзгөрсө — банксыз, бирок төлөм барагы калат', async () => {
+  finikHtml = '<html></html>'
+  const b = await mini('buy')
+  assert.deepEqual([b.status, b.body.banks, b.body.qr, b.body.url], [200, [], null, pay])
 })
