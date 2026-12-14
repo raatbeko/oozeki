@@ -7,11 +7,13 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { adminClient, badOrigin, getUser, json } from './_supa.js'
 import { waitUntil } from '@vercel/functions'
 import { BTN, botUsername, buy, ensureMenuButton, isBotAccount, linkedUser, menu, paidChannels, paidMenu, say, sendInvites, SITE, siteLogin, welcome } from './_bot.js'
+import { onButton, sendGuide } from './_guide.js'
 import { tg, tgSecret, type TgUser } from './_tg.js'
 
 type Update = {
   message?: { chat: { id: number; type: string }; from?: TgUser; text?: string }
   chat_join_request?: { chat: { id: number; title?: string }; from: { id: number; username?: string }; user_chat_id?: number }
+  callback_query?: Parameters<typeof onButton>[0]
   my_chat_member?: { chat: { id: number; type: string; title?: string }; new_chat_member: { status: string } }
 }
 
@@ -64,6 +66,8 @@ async function onUpdate(u: Update) {
     }
     return
   }
+
+  if (u.callback_query) return onButton(u.callback_query)
 
   const m = u.message
   if (!m || m.chat.type !== 'private' || !m.from) return
@@ -128,6 +132,8 @@ async function onUpdate(u: Update) {
     await mergeInto(m.chat.id, m.from.id, `Даяр. Эми курс сайттагы аккаунтуңузда: ${SITE}/kabinet`)
     return
   }
+
+  if (text === '/start bashtoo') return sendGuide(m.chat.id)
 
   const uid = await linkedUser(m.from.id)
   if (text === BTN.buy || text === '/buy' || text === '/start buy') await buy(m.chat.id, m.from, uid)

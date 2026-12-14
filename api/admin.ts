@@ -503,8 +503,7 @@ export async function POST(request: Request): Promise<Response> {
       const r = await tg('setWebhook', {
         url: 'https://oozeki.app/api/telegram',
         secret_token: tgSecret(),
-        allowed_updates: ['message', 'chat_join_request', 'my_chat_member'],
-        drop_pending_updates: true,
+        allowed_updates: ['message', 'callback_query', 'chat_join_request', 'my_chat_member'],
       })
       return r.ok ? json(200, { ok: true }) : json(502, { error: 'telegram', detail: r.description })
     }

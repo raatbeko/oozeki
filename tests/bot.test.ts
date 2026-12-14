@@ -26,6 +26,8 @@ let t: Record<string, Row[]>
 let users: { id: string; email: string; app_metadata: Row }[]
 let sent: { method: string; body: Row }[]
 let finik: Row[]
+let rpcs: { name: string; body: Row }[]
+let failPhoto: boolean
 let rejectTgRedirect: boolean
 const pay = 'https://qr.finik.kg/abc'
 let finikHtml = ''
@@ -38,10 +40,12 @@ beforeEach(() => {
   t = {
     courses: [{ id: 'cc', title_ky: 'Курс', title_ru: 'Курс', published: true, tg_chat_id: -100 }],
     tariffs: [{ id: 'tar', course_id: 'cc', level: 1, price_som: 1990, old_price_som: 3000, features_ky: ['Сабактар'], active: true }],
-    modules: [{ course_id: 'cc', title_ky: 'М1', lessons: [{ kind: 'video' }, { kind: 'homework' }] }], tg_links: [], tg_tokens: [], enrollments: [], payments: [], finik_orders: [], profiles: [],
+    modules: [{ course_id: 'cc', title_ky: 'М1', lessons: [{ kind: 'video' }, { kind: 'homework' }] }], tg_links: [], tg_tokens: [], enrollments: [], payments: [], finik_orders: [], profiles: [], tg_subs: [],
   }
   users = []
   sent = []
+  rpcs = []
+  failPhoto = false
   finik = []
   rejectTgRedirect = false
   finikHtml = bankHtml
@@ -56,6 +60,7 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
   if (url.host === 'api.telegram.org') {
     const m = url.pathname.split('/').pop()!
     sent.push({ method: m, body })
+    if (m === 'sendPhoto' && failPhoto) return res({ ok: false, error_code: 400, description: 'bad photo' }, 400)
     return res({ ok: true, result: m === 'getMe' ? { username: 'oz_bot' } : { invite_link: 'https://t.me/+inv' } })
   }
   if (url.host.endsWith('averspay.kg')) {
@@ -78,6 +83,7 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
   }
   if (url.pathname === '/auth/v1/admin/generate_link') return res({ id: U1, email: body.email, hashed_token: 'h'.repeat(40), action_link: 'x', email_otp: '1', redirect_to: '', verification_type: 'magiclink' })
   if (url.pathname.startsWith('/rest/v1/rpc/')) {
+    rpcs.push({ name: url.pathname.split('/').pop()!, body })
     if (url.pathname.endsWith('tg_merge')) {
       const w = t.tg_tokens.find((x) => x.token === body.p_token)!
       t.tg_links[0].user_id = w.user_id
@@ -253,4 +259,45 @@ test('сайттан алган адам ботту мурун ачып көрс
   assert.equal((await mini('state')).body.paid, true)
   await msg(BTN.help)
   assert.doesNotMatch(lastJson(), /сатып алуу/)
+})
+
+const press = (data: string, id = 7) => update({ callback_query: { id: 'q1', from: { id, first_name: 'Айбек' }, data, message: { chat: { id, type: 'private' } } } })
+
+test('/start bashtoo: сүрөт, сөздөр, промпт көчүрүлөт; аккаунт ачылбайт', async () => {
+  await msg('/start bashtoo')
+  const out = sent.filter((s) => /^send/.test(s.method))
+  assert.deepEqual(out.map((s) => s.method), ['sendPhoto', 'sendMessage', 'sendMessage'])
+  assert.match(String(out[0].body.photo), /\/bot\/bashtoo\.jpg$/)
+  assert.match(String(out[2].body.text), /<code>Мен \[кесибиңиз\]/)
+  for (const s of out) assert.ok(String(s.body.text ?? s.body.caption).length < (s.body.caption ? 1024 : 4096))
+  assert.deepEqual(rpcs, [{ name: 'tg_sub_start', body: { p_tg: 7, p_source: 'bashtoo' } }])
+  assert.equal(users.length, 0)
+})
+
+test('гайддын сүрөтү кетпесе — текст баары бир келет', async () => {
+  failPhoto = true
+  await msg('/start bashtoo')
+  assert.equal(sent.filter((s) => s.method === 'sendMessage').length, 3)
+})
+
+test('башка /start мурункудай: гайд да, жазылуу да жок', async () => {
+  await msg('/start ig')
+  assert.match(lastJson(), /Курсту сатып алуу/)
+  assert.equal(rpcs.length, 0)
+})
+
+test('баскычтар: курс, сатып алуу, байкап көрдүм, жазбай кой', async () => {
+  t.tg_subs.push({ telegram_id: 7, status: 'active', next_at: 'x' }, { telegram_id: 8, status: 'active', next_at: 'x' })
+  await press('course')
+  assert.match(lastJson(), /1 990 сом/)
+  await press('tried')
+  assert.ok(t.tg_subs[0].tried_at)
+  await press('buy')
+  assert.match(lastJson(), /qr\.finik\.kg\/abc/)
+  await press('stop')
+  assert.deepEqual([t.tg_subs[0].status, t.tg_subs[0].next_at, t.tg_subs[1].status], ['stopped', null, 'active'])
+  assert.equal(sent.filter((s) => s.method === 'answerCallbackQuery').length, 4)
+  t.enrollments.push({ user_id: U1, course_id: 'cc', level: 1 })
+  await press('course')
+  assert.match(lastJson(), /t\.me\/\+inv/)
 })
