@@ -28,6 +28,8 @@ let sent: { method: string; body: Row }[]
 let finik: Row[]
 let rpcs: { name: string; body: Row }[]
 let failPhoto: boolean
+let due: Row[] = []
+let refuse: Record<number, number> = {}
 let rejectTgRedirect: boolean
 const pay = 'https://qr.finik.kg/abc'
 let finikHtml = ''
@@ -46,6 +48,8 @@ beforeEach(() => {
   sent = []
   rpcs = []
   failPhoto = false
+  due = []
+  refuse = {}
   finik = []
   rejectTgRedirect = false
   finikHtml = bankHtml
@@ -60,6 +64,8 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
   if (url.host === 'api.telegram.org') {
     const m = url.pathname.split('/').pop()!
     sent.push({ method: m, body })
+    const no = refuse[Number(body.chat_id)]
+    if (no) return res({ ok: false, error_code: no, description: 'no' }, no)
     if (m === 'sendPhoto' && failPhoto) return res({ ok: false, error_code: 400, description: 'bad photo' }, 400)
     return res({ ok: true, result: m === 'getMe' ? { username: 'oz_bot' } : { invite_link: 'https://t.me/+inv' } })
   }
@@ -84,6 +90,8 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
   if (url.pathname === '/auth/v1/admin/generate_link') return res({ id: U1, email: body.email, hashed_token: 'h'.repeat(40), action_link: 'x', email_otp: '1', redirect_to: '', verification_type: 'magiclink' })
   if (url.pathname.startsWith('/rest/v1/rpc/')) {
     rpcs.push({ name: url.pathname.split('/').pop()!, body })
+    if (url.pathname.endsWith('tg_drip_ok')) return res(body.p_secret === 'good')
+    if (url.pathname.endsWith('tg_drip_claim')) return res(due.splice(0, Number(body.p_limit)))
     if (url.pathname.endsWith('tg_merge')) {
       const w = t.tg_tokens.find((x) => x.token === body.p_token)!
       t.tg_links[0].user_id = w.user_id
@@ -300,4 +308,40 @@ test('баскычтар: курс, сатып алуу, байкап көрдү
   t.enrollments.push({ user_id: U1, course_id: 'cc', level: 1 })
   await press('course')
   assert.match(lastJson(), /t\.me\/\+inv/)
+})
+
+const drip = (secret: string) => POST(new Request('https://oozeki.app/api/telegram', { method: 'POST', headers: { 'x-drip-secret': secret }, body: '{}' }))
+
+test('чынжыр: туура эмес сыр — 401, эч нерсе кетпейт', async () => {
+  due = [{ telegram_id: 1, step: 1 }]
+  assert.equal((await drip('bad')).status, 401)
+  assert.equal(sent.length, 0)
+})
+
+test('чынжыр: ар бир кадам өз тексти жана баскычы менен, баасы тарифтен', async () => {
+  t.tariffs[0].price_som = 2500
+  due = [1, 2, 3, 4, 5].map((step) => ({ telegram_id: step, step }))
+  assert.deepEqual(await (await drip('good')).json(), { sent: 5, blocked: 0, retry: 0, failed: 0 })
+  const by = (id: number) => JSON.stringify(sent.find((s) => s.body.chat_id === id)!.body)
+  for (let i = 1; i <= 5; i++) assert.match(by(i), /🔕 Жазбай кой/)
+  assert.match(by(1), /<code>Бул документти/)
+  assert.doesNotMatch(by(1), /"buy"/)
+  assert.match(by(2), /Муну кантип үйрөнөм/)
+  assert.match(by(3), /Баасы 2 500 сом/)
+  assert.match(by(4), /t\.me\/\+996707900536/)
+  assert.match(by(5), /акыркы билдирүүм.*"buy"/)
+})
+
+test('чынжыр: 403 — жапкан, 429/500 — кайра, калганы — ката; жыйынтык базага жазылат', async () => {
+  due = [1, 2, 3, 4, 5].map((id) => ({ telegram_id: id, step: 1 }))
+  refuse = { 2: 403, 3: 429, 4: 500, 5: 400 }
+  assert.deepEqual(await (await drip('good')).json(), { sent: 1, blocked: 1, retry: 2, failed: 1 })
+  const saved = rpcs.filter((r) => r.name === 'tg_drip_result').sort((a, b) => Number(a.body.p_tg) - Number(b.body.p_tg))
+  assert.deepEqual(saved.map((r) => r.body.p_result), ['sent', 'blocked', 'retry', 'retry', 'failed'])
+})
+
+test('чынжыр: көп адам — топ-топ менен, ар бирине бирден', async () => {
+  due = Array.from({ length: 45 }, (_, i) => ({ telegram_id: i + 1, step: 1 }))
+  assert.equal(((await (await drip('good')).json()) as Row).sent, 45)
+  assert.equal(new Set(sent.map((s) => s.body.chat_id)).size, 45)
 })

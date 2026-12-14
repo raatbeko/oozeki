@@ -7,7 +7,9 @@ export const tgToken = () => process.env.TELEGRAM_COURSE_BOT_TOKEN || process.en
 /** Webhook'тун жашыруун белгиси: токенден чыгарылат, өзүнчө сакталбайт. */
 export const tgSecret = () => createHash('sha256').update(`oozeki-tg:${tgToken()}`).digest('hex').slice(0, 48)
 
-export async function tg<T = unknown>(method: string, body: Record<string, unknown>): Promise<{ ok: boolean; result?: T; description?: string }> {
+export type TgReply<T = unknown> = { ok: boolean; result?: T; description?: string; error_code?: number }
+
+export async function tg<T = unknown>(method: string, body: Record<string, unknown>): Promise<TgReply<T>> {
   const token = tgToken()
   if (!token) return { ok: false, description: 'no_token' }
   try {
@@ -17,7 +19,7 @@ export async function tg<T = unknown>(method: string, body: Record<string, unkno
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(8000),
     })
-    return (await r.json()) as { ok: boolean; result?: T; description?: string }
+    return (await r.json()) as TgReply<T>
   } catch (e) {
     return { ok: false, description: e instanceof Error ? e.message : 'network' }
   }

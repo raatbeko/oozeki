@@ -2,11 +2,13 @@
 // POST /api/telegram { course }        — кабинеттен: ботко шилтеме (бир жолку код менен) → { url }
 // POST /api/telegram { link: true }    — кабинеттен: курсу жок аккаунтту Telegram'га байлоо (боттон сатып алгандар үчүн)
 // POST /api/telegram (Telegram webhook) — сатып алуу, /start <код>, каналга арыздар, бот каналга админ болгондо
+// POST /api/telegram + x-drip-secret   — pg_cron: гайддан кийинки билдирүүлөр (_drip.ts)
 // Каналга кирүү арыз аркылуу гана: бот арыз берген адам курсту сатып алганын текшерип, кабыл алат же четке кагат.
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { adminClient, badOrigin, getUser, json } from './_supa.js'
 import { waitUntil } from '@vercel/functions'
 import { BTN, botUsername, buy, ensureMenuButton, isBotAccount, linkedUser, menu, paidChannels, paidMenu, say, sendInvites, SITE, siteLogin, welcome } from './_bot.js'
+import { dripAllowed, runDrip } from './_drip.js'
 import { onButton, sendGuide } from './_guide.js'
 import { tg, tgSecret, type TgUser } from './_tg.js'
 
@@ -157,6 +159,18 @@ export async function POST(request: Request): Promise<Response> {
       }
     }
     return json(200, { ok: true }) // Telegram кайра жөнөтпөсүн
+  }
+
+  // Supabase pg_cron: кезеги келген билдирүүлөр
+  const drip = request.headers.get('x-drip-secret')
+  if (drip !== null) {
+    if (!(await dripAllowed(drip))) return json(401, { error: 'bad_secret' })
+    try {
+      return json(200, await runDrip())
+    } catch (e) {
+      console.error('drip failed', e instanceof Error ? e.message : 'unknown')
+      return json(500, { error: 'drip' })
+    }
   }
 
   // Кабинеттен: ботко шилтеме

@@ -48,7 +48,7 @@ export async function botUsername(): Promise<string | null> {
 export const say = (chatId: number, text: string, extra: Record<string, unknown> = {}) =>
   tg('sendMessage', { chat_id: chatId, text, disable_web_page_preview: true, ...extra })
 
-const som = (n: number) => `${String(n).replace(/\B(?=(\d{3})+$)/g, ' ')} сом`
+export const som = (n: number) => `${String(n).replace(/\B(?=(\d{3})+$)/g, ' ')} сом`
 
 /** Ботто сатылган курс: жарыяланган, Telegram-тобу бар, эң төмөнкү активдүү тариф. */
 export async function offer() {
