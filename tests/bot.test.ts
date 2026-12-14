@@ -16,7 +16,7 @@ Object.assign(process.env, {
   FINIK_PRIVATE_PEM: generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }) as string,
 })
 const { POST } = await import('../api/telegram.ts')
-const { sendPaidInvite, BTN } = await import('../api/_bot.ts')
+const { sendPaidInvite, BTN, BOT_PRICE } = await import('../api/_bot.ts')
 const { tgSecret, verifyInitData } = await import('../api/_tg.ts')
 const { POST: MINI } = await import('../api/miniapp.ts')
 
@@ -118,7 +118,7 @@ const lastJson = () => JSON.stringify(last())
 
 test('/start: баасы жана сатып алуу баскычы', async () => {
   await msg('/start')
-  assert.match(lastJson(), /1 990 сом/)
+  assert.ok(lastJson().includes(BOT_PRICE ? `${BOT_PRICE} сом` : '1 990 сом'))
   assert.match(lastJson(), /Курсту сатып алуу/)
   assert.equal(users.length, 0)
 })
@@ -129,7 +129,7 @@ test('сатып алуу: аккаунт ачылат, Finik шилтемеси
   assert.equal(users[0].app_metadata.tg_bot, true)
   assert.equal(t.tg_links[0].telegram_id, 7)
   assert.match(lastJson(), /qr\.finik\.kg\/abc/)
-  assert.equal(finik[0].Amount, 1990)
+  assert.equal(finik[0].Amount, BOT_PRICE ?? 1990)
   assert.equal(finik[0].RedirectUrl, 'https://t.me/oz_bot')
   await msg('/start buy')
   assert.equal(finik.length, 1)
@@ -216,7 +216,7 @@ test('initData: жалган, эскирген жана өзгөртүлгөн �
 test('мини-колдонмо: көрүү → сатып алуу (банктар) → төлөнгөндө топ', async () => {
   const s = await mini('state')
   assert.equal(s.body.paid, false)
-  assert.equal(s.body.price, 1990)
+  assert.equal(s.body.price, BOT_PRICE ?? 1990)
   assert.deepEqual(s.body.modules, [{ title: 'М1', videos: 1 }])
   assert.equal(users.length, 0) // көрүү эле аккаунт ачпайт
   assert.equal((await mini('join')).status, 403)

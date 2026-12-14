@@ -6,6 +6,8 @@ import { createOrder } from './_order.js'
 import { tg, type TgUser } from './_tg.js'
 
 export const SITE = 'https://oozeki.app'
+/** Ботто гана убактылуу баа (сом). null — тарифтин кадимки баасы. Сайттын баасына тийбейт. */
+export const BOT_PRICE: number | null = 50
 export const BTN = {
   buy: '💳 Курсту сатып алуу',
   my: '▶ Менин курсум',
@@ -65,7 +67,7 @@ export async function offer() {
     about: (c.description_ky ?? '') as string,
     chat: c.tg_chat_id as number,
     level: t.level as number,
-    price: t.price_som as number,
+    price: BOT_PRICE ?? (t.price_som as number),
     old: t.old_price_som as number | null,
     features: (t.features_ky ?? []) as string[],
   }
@@ -173,7 +175,7 @@ export async function buy(chatId: number, from: TgUser, linked: string | null): 
     if (!o) return await welcome(chatId)
     const uid = linked ?? (await ensureUser(from))
     const bot = await botUsername()
-    const r = await createOrder({ uid, courseId: o.id, level: o.level, lang: 'ky', redirect: bot ? `https://t.me/${bot}` : undefined })
+    const r = await createOrder({ uid, courseId: o.id, level: o.level, price: o.price, lang: 'ky', redirect: bot ? `https://t.me/${bot}` : undefined })
     if (r.body.url) {
       await say(
         chatId,

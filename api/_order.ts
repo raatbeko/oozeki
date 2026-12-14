@@ -14,8 +14,8 @@ export interface OrderResult {
 }
 const reply = (status: number, body: OrderResult['body']): OrderResult => ({ status, body })
 
-/** Төлөм барагынын дареги. redirect — төлөгөндөн кийин кайда кайтат (жок болсо — сайттагы кабинет). */
-export async function createOrder(p: { uid: string; courseId: string; level: number; lang: 'ky' | 'ru'; redirect?: string }): Promise<OrderResult> {
+/** Төлөм барагынын дареги. price — тарифтин баасынын ордуна (бот гана берет, сайттан келбейт). redirect — төлөгөндөн кийин кайда кайтат (жок болсо — сайттагы кабинет). */
+export async function createOrder(p: { uid: string; courseId: string; level: number; lang: 'ky' | 'ru'; redirect?: string; price?: number }): Promise<OrderResult> {
   const cfg = finikConfig()
   if (!cfg) return reply(503, { error: 'not_configured' })
   const { uid, courseId, lang } = p
@@ -44,7 +44,7 @@ export async function createOrder(p: { uid: string; courseId: string; level: num
   const currentLevel = enrRes.data?.level ?? 0
   if (currentLevel >= tariff.level) return reply(409, { error: 'already_open' })
   if (pendingRes.data.length) return reply(409, { error: 'receipt_pending' }) // чек менен да, Finik менен да төлөп койбосун
-  const amount = tariff.price_som - (tariffs.find((x) => x.level === currentLevel)?.price_som ?? 0)
+  const amount = (p.price ?? tariff.price_som) - (tariffs.find((x) => x.level === currentLevel)?.price_som ?? 0)
   if (amount <= 0) return reply(400, { error: 'bad_amount' })
 
   // Кайра басса — ошол эле төлөм барагы (эки заказ ачылып, эки жолу төлөнбөсүн)

@@ -46,7 +46,7 @@ export async function POST(request: Request): Promise<Response> {
       case 'buy': {
         const id = uid ?? (await ensureUser(user))
         const bot = await botUsername()
-        const r = await createOrder({ uid: id, courseId: o.id, level: o.level, lang: 'ky', redirect: bot ? `https://t.me/${bot}` : undefined })
+        const r = await createOrder({ uid: id, courseId: o.id, level: o.level, price: o.price, lang: 'ky', redirect: bot ? `https://t.me/${bot}` : undefined })
         if (!r.body.url) return json(r.status, r.body)
         return json(200, { url: r.body.url, ...(await banksOf(r.body.url)) })
       }
