@@ -1,62 +1,15 @@
 // Курстун жабык Telegram-каналы.
 // POST /api/telegram { course }        — кабинеттен: ботко шилтеме (бир жолку код менен) → { url }
-// POST /api/telegram (Telegram webhook) — /start <код>, каналга арыздар, бот каналга админ болгондо
+// POST /api/telegram { link: true }    — кабинеттен: курсу жок аккаунтту Telegram'га байлоо (боттон сатып алгандар үчүн)
+// POST /api/telegram (Telegram webhook) — сатып алуу, /start <код>, каналга арыздар, бот каналга админ болгондо
 // Каналга кирүү арыз аркылуу гана: бот арыз берген адам курсту сатып алганын текшерип, кабыл алат же четке кагат.
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { adminClient, badOrigin, getUser, json } from './_supa.js'
+import { BTN, botUsername, buy, isBotAccount, menu, say, sendInvites, SITE, siteLogin, welcome, type TgUser } from './_bot.js'
 import { tg, tgSecret } from './_tg.js'
 
-const SITE = 'https://oozeki.app'
-let botName: string | null = null
-
-async function botUsername(): Promise<string | null> {
-  if (botName) return botName
-  const me = await tg<{ username: string }>('getMe', {})
-  botName = me.ok && me.result ? me.result.username : null
-  return botName
-}
-
-const say = (chatId: number, text: string, extra: Record<string, unknown> = {}) =>
-  tg('sendMessage', { chat_id: chatId, text, disable_web_page_preview: true, ...extra })
-
-/** Колдонуучунун Telegram-каналы бар курстары (төлөнгөн). */
-async function paidChannels(userId: string) {
-  const db = adminClient()
-  const { data } = await db.from('enrollments').select('level, courses!inner(id,title_ky,tg_chat_id)').eq('user_id', userId).gt('level', 0)
-  return (data ?? [])
-    .map((e) => (Array.isArray(e.courses) ? e.courses[0] : e.courses) as { id: string; title_ky: string; tg_chat_id: number | null } | null)
-    .filter((c): c is { id: string; title_ky: string; tg_chat_id: number } => !!c?.tg_chat_id)
-}
-
-/** Ар бир каналга жеке шилтеме: арыз аркылуу гана, 1 күн жарактуу. */
-async function sendInvites(userId: string, chatId: number) {
-  const courses = await paidChannels(userId)
-  if (!courses.length) {
-    await say(chatId, `Сизде Telegram-каналы бар төлөнгөн курс азырынча жок.\nКурстар: ${SITE}/kurstar`)
-    return
-  }
-  const buttons: { text: string; url: string }[][] = []
-  for (const c of courses) {
-    const link = await tg<{ invite_link: string }>('createChatInviteLink', {
-      chat_id: c.tg_chat_id,
-      name: `oozeki ${userId.slice(0, 8)}`,
-      creates_join_request: true,
-      expire_date: Math.floor(Date.now() / 1000) + 86400,
-    })
-    if (link.ok && link.result) buttons.push([{ text: `▶ ${c.title_ky}`, url: link.result.invite_link }])
-    else console.error('tg invite failed', c.id, link.description)
-  }
-  if (!buttons.length) {
-    await say(chatId, 'Шилтеме түзүлгөн жок. Бир аздан кийин кайра /start басыңыз же авторго жазыңыз.')
-    return
-  }
-  await say(chatId, 'Аккаунтуңуз байланды ✓\nТөмөнкү баскычты басып, «Кошулууга арыз» жөнөтүңүз — бот дароо кабыл алат.', {
-    reply_markup: { inline_keyboard: buttons },
-  })
-}
-
 type Update = {
-  message?: { chat: { id: number; type: string }; from?: { id: number; username?: string }; text?: string }
+  message?: { chat: { id: number; type: string }; from?: TgUser; text?: string }
   chat_join_request?: { chat: { id: number; title?: string }; from: { id: number; username?: string }; user_chat_id?: number }
   my_chat_member?: { chat: { id: number; type: string; title?: string }; new_chat_member: { status: string } }
 }
@@ -93,7 +46,8 @@ async function onUpdate(u: Update) {
         dm,
         link
           ? `Бул курс сиздин аккаунтта сатылып алынган эмес.\n${SITE}/kurstar${course ? `/${course.id}` : ''}`
-          : `Адегенде сайттагы кабинетиңизден «Telegram'да көрүү» баскычын басыңыз — ошондо бот сизди тааныйт.\n${SITE}/kabinet`,
+          : `Курсту сайттан сатып алсаңыз — кабинетиңизден «Telegram'да көрүү» баскычын басыңыз, бот сизди тааныйт:\n${SITE}/kabinet\n\nАли ала элек болсоңуз — «${BTN.buy}» баскычын басыңыз.`,
+        link ? {} : menu,
       )
     }
     return
@@ -122,17 +76,57 @@ async function onUpdate(u: Update) {
       return
     }
     if (byTg && byTg.user_id !== tok.user_id) {
-      await say(m.chat.id, 'Бул Telegram башка сайт аккаунтуна байланган. Бир Telegram — бир аккаунт.\nАлмаштыруу керек болсо, авторго жазыңыз.')
+      if (!(await isBotAccount(byTg.user_id))) {
+        await say(m.chat.id, 'Бул Telegram башка сайт аккаунтуна байланган. Бир Telegram — бир аккаунт.\nАлмаштыруу керек болсо, авторго жазыңыз.')
+        return
+      }
+      // Боттон сатып алган адам сайтка почтасы менен кирди: курс ошол аккаунтка өтөт. Адегенде макулдугун сурайбыз —
+      // болбосо бирөөнүн шилтемесин баскан адам курсун башкага берип коёт.
+      const { data: target } = await db.from('profiles').select('email').eq('id', tok.user_id).maybeSingle()
+      await db.from('tg_tokens').delete().eq('telegram_id', m.from.id)
+      const { error } = await db
+        .from('tg_tokens')
+        .insert({ token: code, user_id: tok.user_id, telegram_id: m.from.id, expires_at: new Date(Date.now() + 10 * 60_000).toISOString() })
+      if (error) throw new Error(`merge_token_${error.code}`)
+      await say(m.chat.id, `Курсуңуз сайттагы ушул аккаунтка өтөт:\n${target?.email ?? '—'}\n\nБул сиздин почтаңызбы? Сиздики болсо гана макул болуңуз.`, {
+        reply_markup: { keyboard: [[{ text: BTN.yes }], [{ text: BTN.no }]], resize_keyboard: true, one_time_keyboard: true },
+      })
       return
     }
-    if (!byUser) await db.from('tg_links').insert({ user_id: tok.user_id, telegram_id: m.from.id, username: m.from.username ?? null })
-    await sendInvites(tok.user_id, m.chat.id)
+    if (!byUser) {
+      const { error } = await db.from('tg_links').insert({ user_id: tok.user_id, telegram_id: m.from.id, username: m.from.username ?? null })
+      if (error) throw new Error(`link_${error.code}`)
+    }
+    await sendInvites(tok.user_id, m.chat.id, 'Аккаунтуңуз байланды ✓')
     return
   }
 
-  const { data: link } = await db.from('tg_links').select('user_id').eq('telegram_id', m.from.id).maybeSingle()
-  if (link) await sendInvites(link.user_id, m.chat.id)
-  else await say(m.chat.id, `Салам! Курстун каналына кирүү үчүн сайттагы кабинетиңизден «Telegram'да көрүү» баскычын басыңыз.\n${SITE}/kabinet`)
+  if (text === BTN.no) {
+    await db.from('tg_tokens').delete().eq('telegram_id', m.from.id)
+    await say(m.chat.id, 'Макул, эч нерсе өзгөргөн жок.', menu)
+    return
+  }
+  if (text === BTN.yes) {
+    const { data: wait } = await db.from('tg_tokens').select('token,user_id').eq('telegram_id', m.from.id).maybeSingle()
+    const r = wait ? await db.rpc('tg_merge', { p_token: wait.token, p_tg: m.from.id }) : { data: 'expired', error: null }
+    if (r.error) throw new Error(`merge_${r.error.code}`)
+    if (wait && (r.data === 'merged' || r.data === 'same')) {
+      await say(m.chat.id, `Даяр ✓ Эми курс сайттагы аккаунтуңузда:\n${SITE}/kabinet`, menu)
+      await sendInvites(wait.user_id, m.chat.id)
+    } else if (r.data === 'has_tg') {
+      await say(m.chat.id, 'Ал аккаунтка башка Telegram байланган. Авторго жазыңыз.', menu)
+    } else {
+      await say(m.chat.id, `Убакыт өтүп кетти. Кабинеттен «Telegram байлоо» баскычын кайра басыңыз.\n${SITE}/kabinet`, menu)
+    }
+    return
+  }
+
+  const { data: link, error: linkErr } = await db.from('tg_links').select('user_id').eq('telegram_id', m.from.id).maybeSingle()
+  if (linkErr) throw new Error(`link_read_${linkErr.code}`)
+  if (text === BTN.buy || text === '/buy' || text === '/start buy') await buy(m.chat.id, m.from, link?.user_id ?? null)
+  else if (text === BTN.site) await siteLogin(m.chat.id, link?.user_id ?? null)
+  else if (link && text !== BTN.help) await sendInvites(link.user_id, m.chat.id)
+  else await welcome(m.chat.id)
 }
 
 export async function POST(request: Request): Promise<Response> {
@@ -154,16 +148,21 @@ export async function POST(request: Request): Promise<Response> {
 
   // Кабинеттен: ботко шилтеме
   if (badOrigin(request)) return json(403, { error: 'forbidden' })
-  const [auth, body] = await Promise.all([getUser(request), request.json().catch(() => null) as Promise<{ course?: unknown } | null>])
+  const [auth, body] = await Promise.all([getUser(request), request.json().catch(() => null) as Promise<{ course?: unknown; link?: unknown } | null>])
   if (!auth) return json(401, { error: 'auth' })
-  const courseId = String(body?.course ?? '')
   const db = adminClient()
-  const [{ data: course }, { data: enr }] = await Promise.all([
-    db.from('courses').select('tg_chat_id').eq('id', courseId).maybeSingle(),
-    db.from('enrollments').select('level').eq('user_id', auth.user.id).eq('course_id', courseId).maybeSingle(),
-  ])
-  if (!enr || enr.level < 1) return json(403, { error: 'not_enrolled' })
-  if (!course?.tg_chat_id) return json(404, { error: 'no_channel' })
+  if (body?.link === true) {
+    const rate = await db.rpc('hit_rate', { p_user: auth.user.id, p_bucket: 'tg_link', p_window_sec: 600, p_limit: 10 })
+    if (rate.error || rate.data !== true) return json(429, { error: 'rate_limited' })
+  } else {
+    const courseId = String(body?.course ?? '')
+    const [{ data: course }, { data: enr }] = await Promise.all([
+      db.from('courses').select('tg_chat_id').eq('id', courseId).maybeSingle(),
+      db.from('enrollments').select('level').eq('user_id', auth.user.id).eq('course_id', courseId).maybeSingle(),
+    ])
+    if (!enr || enr.level < 1) return json(403, { error: 'not_enrolled' })
+    if (!course?.tg_chat_id) return json(404, { error: 'no_channel' })
+  }
   const bot = await botUsername()
   if (!bot) return json(503, { error: 'no_bot' })
   const token = randomBytes(18).toString('base64url')

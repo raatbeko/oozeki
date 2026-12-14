@@ -1,0 +1,186 @@
+// npx tsx --test tests/bot.test.ts
+// Telegram, Supabase жана Finik — баары алмаштырылган fetch; чыныгы сервиске эч нерсе кетпейт.
+import assert from 'node:assert/strict'
+import { generateKeyPairSync } from 'node:crypto'
+import { beforeEach, test } from 'node:test'
+
+Object.assign(process.env, {
+  SUPABASE_URL: 'https://db.test',
+  VITE_SUPABASE_URL: 'https://db.test',
+  SUPABASE_SECRET_KEY: 'secret',
+  TELEGRAM_BOT_TOKEN: 'T',
+  FINIK_ENV: 'prod',
+  FINIK_PUBLIC: '1',
+  FINIK_API_KEY: 'k',
+  FINIK_ACCOUNT_ID: 'acc',
+  FINIK_PRIVATE_PEM: generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }) as string,
+})
+const { POST } = await import('../api/telegram.ts')
+const { sendPaidInvite, BTN } = await import('../api/_bot.ts')
+const { tgSecret } = await import('../api/_tg.ts')
+
+type Row = Record<string, unknown>
+const U1 = '00000000-0000-4000-8000-000000000001'
+let t: Record<string, Row[]>
+let users: { id: string; email: string; app_metadata: Row }[]
+let sent: { method: string; body: Row }[]
+let finik: Row[]
+let rejectTgRedirect: boolean
+const pay = 'https://qr.finik.kg/abc'
+
+beforeEach(() => {
+  t = {
+    courses: [{ id: 'cc', title_ky: 'Курс', title_ru: 'Курс', published: true, tg_chat_id: -100 }],
+    tariffs: [{ id: 'tar', course_id: 'cc', level: 1, price_som: 1990, old_price_som: 3000, features_ky: ['Сабактар'], active: true }],
+    tg_links: [], tg_tokens: [], enrollments: [], payments: [], finik_orders: [], profiles: [],
+  }
+  users = []
+  sent = []
+  finik = []
+  rejectTgRedirect = false
+})
+
+const res = (b: unknown, status = 200, headers: Record<string, string> = {}) => new Response(b === null ? null : JSON.stringify(b), { status, headers: { 'content-type': 'application/json', ...headers } })
+
+globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
+  const url = new URL(input instanceof Request ? input.url : String(input))
+  const method = init.method ?? 'GET'
+  const body = init.body ? (JSON.parse(String(init.body)) as Row) : {}
+  if (url.host === 'api.telegram.org') {
+    const m = url.pathname.split('/').pop()!
+    sent.push({ method: m, body })
+    return res({ ok: true, result: m === 'getMe' ? { username: 'oz_bot' } : { invite_link: 'https://t.me/+inv' } })
+  }
+  if (url.host.endsWith('averspay.kg')) {
+    finik.push(body)
+    if (rejectTgRedirect && String(body.RedirectUrl).includes('t.me')) return res({ message: 'bad redirect' }, 400)
+    return new Response(null, { status: 302, headers: { location: pay } })
+  }
+  assert.equal(url.host, 'db.test')
+  if (url.pathname === '/auth/v1/admin/users') {
+    const u = { id: U1.replace(/1$/, String(users.length + 1)), email: String(body.email), app_metadata: body.app_metadata as Row }
+    users.push(u)
+    return res(u)
+  }
+  if (url.pathname.startsWith('/auth/v1/admin/users/')) {
+    const id = url.pathname.split('/').pop()
+    const u = users.find((x) => x.id === id)
+    if (method === 'DELETE') users = users.filter((x) => x.id !== id)
+    return u ? res(u) : res({ message: 'nf' }, 404)
+  }
+  if (url.pathname === '/auth/v1/admin/generate_link') return res({ id: U1, email: body.email, hashed_token: 'h'.repeat(40), action_link: 'x', email_otp: '1', redirect_to: '', verification_type: 'magiclink' })
+  if (url.pathname.startsWith('/rest/v1/rpc/')) {
+    if (url.pathname.endsWith('tg_merge')) {
+      const w = t.tg_tokens.find((x) => x.token === body.p_token)!
+      t.tg_links[0].user_id = w.user_id
+      t.enrollments[0].user_id = w.user_id
+      t.tg_tokens = []
+      return res('merged')
+    }
+    return res(true)
+  }
+  const table = url.pathname.split('/').pop()!
+  assert.ok(t[table], `белгисиз таблица ${table}`)
+  const match = (r: Row) =>
+    [...url.searchParams].every(([k, v]) => {
+      if (['select', 'limit', 'order'].includes(k)) return true
+      if (v.startsWith('eq.')) return String(r[k]) === v.slice(3)
+      if (v === 'not.is.null') return r[k] != null
+      if (v.startsWith('gt.')) return String(r[k]) > v.slice(3)
+      throw new Error(`чыпка ${k}=${v}`)
+    })
+  if (method === 'POST') {
+    if (table === 'tg_links' && t.tg_links.some((x) => x.telegram_id === body.telegram_id)) return res({ code: '23505', message: 'dup' }, 409)
+    t[table].push(table === 'finik_orders' ? { status: 'created', ...body } : body)
+    return res(null, 201)
+  }
+  const rows = t[table].filter(match)
+  if (method === 'PATCH') rows.forEach((r) => Object.assign(r, body))
+  if (method === 'DELETE') t[table] = t[table].filter((r) => !match(r))
+  const out = table === 'enrollments' ? rows.map((r) => ({ ...r, courses: t.courses[0] })) : rows
+  const one = new Headers(init.headers).get('accept')?.includes('vnd.pgrst.object')
+  return one ? (out[0] ? res(out[0]) : res({ code: 'PGRST116', details: '0 rows', message: '' }, 406)) : res(out)
+}) as typeof fetch
+
+const update = (u: Row) =>
+  POST(new Request('https://oozeki.app/api/telegram', { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': tgSecret() }, body: JSON.stringify(u) }))
+const msg = (text: string, id = 7) => update({ message: { chat: { id, type: 'private' }, from: { id, first_name: 'Айбек' }, text } })
+const last = () => sent.filter((s) => s.method === 'sendMessage').at(-1)!.body
+const lastJson = () => JSON.stringify(last())
+
+test('/start: баасы жана сатып алуу баскычы', async () => {
+  await msg('/start')
+  assert.match(lastJson(), /1 990 сом/)
+  assert.match(lastJson(), /Курсту сатып алуу/)
+  assert.equal(users.length, 0)
+})
+
+test('сатып алуу: аккаунт ачылат, Finik шилтемеси келет, кайра басса экинчи заказ түзүлбөйт', async () => {
+  await msg(BTN.buy)
+  assert.equal(users.length, 1)
+  assert.equal(users[0].app_metadata.tg_bot, true)
+  assert.equal(t.tg_links[0].telegram_id, 7)
+  assert.match(lastJson(), /qr\.finik\.kg\/abc/)
+  assert.equal(finik[0].Amount, 1990)
+  assert.equal(finik[0].RedirectUrl, 'https://t.me/oz_bot')
+  await msg('/start buy')
+  assert.equal(finik.length, 1)
+  assert.equal(users.length, 1)
+})
+
+test("Finik t.me'ге кайтарбаса — сайттагы дарек менен кайра түзүлөт", async () => {
+  rejectTgRedirect = true
+  await msg(BTN.buy)
+  assert.equal(finik.length, 2)
+  assert.match(String(finik[1].RedirectUrl), /^https:\/\/oozeki\.app\/kabinet\/cc\?finik=/)
+  assert.match(lastJson(), /qr\.finik\.kg\/abc/)
+})
+
+test('төлөм өткөндө топтун шилтемеси келет, арыз кабыл алынат; төлөбөгөндүкү четке кагылат', async () => {
+  await msg(BTN.buy)
+  const join = { chat_join_request: { chat: { id: -100 }, from: { id: 7 } } }
+  await update(join)
+  assert.ok(sent.some((s) => s.method === 'declineChatJoinRequest'))
+  t.enrollments.push({ user_id: U1, course_id: 'cc', level: 1 })
+  await sendPaidInvite(String(t.finik_orders[0].id))
+  assert.equal(last().chat_id, 7)
+  assert.match(lastJson(), /t\.me\/\+inv/)
+  await update(join)
+  assert.ok(sent.some((s) => s.method === 'approveChatJoinRequest'))
+  await msg(BTN.buy) // кайра төлөтпөйт
+  assert.match(lastJson(), /кайра төлөбөңүз/)
+  assert.equal(finik.length, 1)
+})
+
+test('сайтка кирүү: бот аккаунтуна гана бир жолку шилтеме', async () => {
+  await msg(BTN.buy)
+  await msg(BTN.site)
+  assert.match(lastJson(), /oozeki\.app\/tg#h{40}/)
+  users[0].app_metadata = {}
+  await msg(BTN.site)
+  assert.doesNotMatch(lastJson(), /\/tg#/)
+})
+
+test('почтага байлоо: макулдуксуз өтпөйт, «Ооба» басканда гана өтөт', async () => {
+  await msg(BTN.buy)
+  t.enrollments.push({ user_id: U1, course_id: 'cc', level: 1 })
+  t.profiles.push({ id: 'g1', email: 'a@gmail.com' })
+  const code = 'c'.repeat(24)
+  t.tg_tokens.push({ token: code, user_id: 'g1', expires_at: new Date(Date.now() + 1e6).toISOString() })
+  await msg(`/start ${code}`)
+  assert.match(lastJson(), /a@gmail\.com/)
+  assert.equal(t.tg_links[0].user_id, U1)
+  await msg(BTN.no)
+  assert.equal(t.tg_tokens.length, 0)
+  await msg(BTN.yes)
+  assert.equal(t.tg_links[0].user_id, U1)
+  t.tg_tokens.push({ token: code, user_id: 'g1', expires_at: new Date(Date.now() + 1e6).toISOString() })
+  await msg(`/start ${code}`)
+  await msg(BTN.yes)
+  assert.equal(t.tg_links[0].user_id, 'g1')
+})
+
+test('туура эмес сыр — 401', async () => {
+  const r = await POST(new Request('https://oozeki.app/api/telegram', { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': 'x' }, body: '{}' }))
+  assert.equal(r.status, 401)
+})

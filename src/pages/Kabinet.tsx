@@ -20,6 +20,7 @@ import {
   myEnrollments,
   myPayments,
   myProgress,
+  myTelegramLinked,
   setDone,
   type Course,
   type CourseFull,
@@ -40,6 +41,9 @@ function NeedLogin() {
       <button type="button" onClick={() => signIn()} className="mt-6 inline-flex min-h-12 items-center gap-2 rounded-md bg-accent px-7 font-semibold text-white">
         <GoogleG /> {tr('Google менен кирүү', 'Войти через Google')}
       </button>
+      <p className="mt-5 text-[14px] text-ink-muted">
+        {tr('Курсту Telegram-боттон сатып алсаңыз, ботто «Сайттан көрүү» баскычын басыңыз.', 'Если купили курс в Telegram-боте, нажмите в боте «Сайттан көрүү».')}
+      </p>
     </div>
   )
 }
@@ -63,9 +67,11 @@ export function KabinetHome() {
   const [courses, setCourses] = useState<Course[]>([])
   const [enr, setEnr] = useState<Enrollment[]>([])
   const [pays, setPays] = useState<Payment[]>([])
+  const [tgLinked, setTgLinked] = useState(true)
   useTitle(tr('Кабинет', 'Кабинет'))
   useEffect(() => {
     if (!session) return
+    myTelegramLinked().then(setTgLinked)
     Promise.all([listCourses(), myEnrollments(), myPayments()]).then(([c, e, p]) => {
       setCourses(c)
       setEnr(e)
@@ -104,6 +110,14 @@ export function KabinetHome() {
             })}
             {courses.length === 0 && <Soon />}
           </div>
+          {!tgLinked && (
+            <div className="mt-6 flex flex-wrap items-center gap-3 rounded-2xl border border-line p-5">
+              <p className="min-w-0 flex-1 basis-60 text-[15px] text-ink-muted">
+                {tr('Курсту Telegram-боттон сатып алдыңызбы? Байласаңыз, курс ушул аккаунтта да ачылат.', 'Купили курс в Telegram-боте? Привяжите Telegram, и курс откроется в этом аккаунте.')}
+              </p>
+              <TelegramButton label={tr('Telegram байлоо', 'Привязать Telegram')} />
+            </div>
+          )}
           <div className="mt-10 flex flex-wrap gap-3">
             {profile?.is_admin && (
               <Link href={ADMIN_PATH} className="inline-flex min-h-11 items-center rounded-md border border-line bg-surface px-5 font-semibold hover:border-accent/50">
@@ -197,7 +211,8 @@ export function KabinetCourse({ id }: { id: string }) {
 }
 
 /* ── Telegram'дагы жабык канал ────────────────────────── */
-function TelegramButton({ courseId }: { courseId: string }) {
+/** courseId жок болсо — аккаунтту гана байлайт. */
+function TelegramButton({ courseId, label }: { courseId?: string; label?: string }) {
   const tr = useTr()
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -205,7 +220,7 @@ function TelegramButton({ courseId }: { courseId: string }) {
     setBusy(true)
     setErr('')
     try {
-      const r = await authedFetch('/api/telegram', { method: 'POST', body: JSON.stringify({ course: courseId }) })
+      const r = await authedFetch('/api/telegram', { method: 'POST', body: JSON.stringify(courseId ? { course: courseId } : { link: true }) })
       const j = (await r.json().catch(() => ({}))) as { url?: string }
       if (r.ok && j.url) {
         window.location.assign(j.url)
@@ -223,7 +238,7 @@ function TelegramButton({ courseId }: { courseId: string }) {
         <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" className="text-[#2aa3df]">
           <path fill="currentColor" d="M21.9 4.6 18.7 19.7c-.2 1.1-.9 1.3-1.8.8l-4.9-3.6-2.4 2.3c-.3.3-.5.5-1 .5l.4-5 9.1-8.2c.4-.4-.1-.6-.6-.2L6.2 13.4l-4.8-1.5c-1-.3-1.1-1 .2-1.5L20.5 3.1c.9-.3 1.7.2 1.4 1.5z" />
         </svg>
-        {busy ? tr('Ачылып жатат…', 'Открываем…') : tr("Telegram'да көрүү", 'Смотреть в Telegram')}
+        {busy ? tr('Ачылып жатат…', 'Открываем…') : (label ?? tr("Telegram'да көрүү", 'Смотреть в Telegram'))}
       </button>
       {err && (
         <p role="alert" className="w-full text-[13px] text-accent">

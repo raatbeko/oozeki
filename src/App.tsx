@@ -10,6 +10,7 @@ import { Konsultaciya } from './pages/Konsultaciya'
 import { ReelsTemplate } from './pages/ReelsTemplate'
 import { CoursesList, CoursePage } from './pages/Kurstar'
 import { KabinetHome, KabinetCourse, LessonPage } from './pages/Kabinet'
+import { TgLogin } from './pages/TgLogin'
 import { ClaudeConnect } from './pages/ClaudeConnect'
 import { OAuthAuthorize } from './pages/OAuthAuthorize'
 import { Admin } from './pages/Admin'
@@ -47,6 +48,7 @@ function Route({ path }: { path: string }) {
   if (path === '/reels-template') return <ReelsTemplate />
   if (path === '/kurstar') return <CoursesList />
   if (path === '/kabinet') return <KabinetHome />
+  if (path === '/tg') return <TgLogin />
   if (path === '/connect') return <ClaudeConnect />
   if (path === '/oauth/authorize') return <OAuthAuthorize />
   if (path === ADMIN_PATH) return <Admin />

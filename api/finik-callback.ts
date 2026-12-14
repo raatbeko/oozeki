@@ -2,6 +2,7 @@
 // Курсту ушул гана ачат (браузердин кайтып келиши эмес). Жооп 200 болмоюнча Finik кайра жиберет.
 import { waitUntil } from '@vercel/functions'
 import { adminClient, json, notifyAdmin } from './_supa.js'
+import { sendPaidInvite } from './_bot.js'
 import { finikConfig, handleWebhook, type SettleResult } from './_finik.js'
 
 const MESSAGES: Partial<Record<string, string>> = {
@@ -61,7 +62,8 @@ export async function POST(request: Request): Promise<Response> {
     // Логго ачкыч, кол тамга жана толук дене жазылбайт
     console.log('finik webhook', r.status, r.result, r.event?.orderId ?? '')
     const text = MESSAGES[r.result]
-    if (text && r.event) waitUntil(notifyAdmin(`${text}\n${r.event.amount} сом · заказ ${r.event.orderId.slice(0, 8)}`))
+    if (text && r.event) waitUntil(notifyBuyer(text, r.event.orderId, r.event.amount))
+    if (r.result === 'granted' && r.event) waitUntil(sendPaidInvite(r.event.orderId))
     return json(r.status, r.status === 200 ? { ok: true } : { error: r.result })
   } catch (e) {
     console.error('finik webhook failed', e instanceof Error ? e.message : 'unknown')

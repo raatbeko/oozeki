@@ -127,6 +127,8 @@ export interface NewPayment {
   description: string
   lang: 'ky' | 'ru'
   expiresAt: number
+  /** Төлөгөндөн кийинки дарек; жок болсо — сайттагы кабинет */
+  redirect?: string
 }
 
 /** Finik'те төлөм түзөт жана төлөм барагынын дарегин кайтарат. Ката болсо — ачкычсыз кыска билдирүү ыргытат. */
@@ -145,7 +147,7 @@ export async function createFinikPayment(cfg: FinikConfig, p: NewPayment, doFetc
     },
     Lang: p.lang,
     PaymentId: p.orderId,
-    RedirectUrl: `${cfg.site}/kabinet/${encodeURIComponent(p.courseId)}?finik=${p.orderId}`,
+    RedirectUrl: p.redirect ?? `${cfg.site}/kabinet/${encodeURIComponent(p.courseId)}?finik=${p.orderId}`,
   }
   const headers = { 'x-api-key': cfg.apiKey, 'x-api-timestamp': String(Date.now()) }
   const signature = sign(canonical('POST', path, new URL(base).host, headers, body), cfg.privateKey)

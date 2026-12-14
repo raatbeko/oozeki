@@ -112,6 +112,14 @@ export async function myEnrollment(courseId: string): Promise<Enrollment | null>
   return (data as Enrollment | null) ?? null
 }
 
+/** Аккаунтка Telegram байланганбы. Билинбесе — true: ашыкча баскыч көрсөтпөйбүз. */
+export async function myTelegramLinked(): Promise<boolean> {
+  const id = await myId()
+  if (!supabase || !id) return true
+  const { data, error } = await supabase.from('tg_links').select('user_id').eq('user_id', id).maybeSingle()
+  return Boolean(error || data)
+}
+
 export async function myEnrollments(): Promise<Enrollment[]> {
   const uid = await myId()
   if (!supabase || !uid) return []
