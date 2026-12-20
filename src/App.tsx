@@ -8,7 +8,8 @@ import { Ji } from './pages/Ji'
 import { Sozduk } from './pages/Sozduk'
 import { Konsultaciya } from './pages/Konsultaciya'
 import { ReelsTemplate } from './pages/ReelsTemplate'
-import { CoursesList, CoursePage } from './pages/Kurstar'
+import { CoursePage } from './pages/Kurstar'
+import { Vitrina } from './pages/Vitrina'
 import { KabinetHome, KabinetCourse, LessonPage } from './pages/Kabinet'
 import { TgLogin } from './pages/TgLogin'
 import { ClaudeConnect } from './pages/ClaudeConnect'
@@ -46,7 +47,7 @@ function Route({ path }: { path: string }) {
   if (path === '/sozduk') return <Sozduk />
   if (path === '/konsultaciya') return <Konsultaciya />
   if (path === '/reels-template') return <ReelsTemplate />
-  if (path === '/kurstar') return <CoursesList />
+  if (path === '/kurstar') return <Vitrina />
   if (path === '/kabinet') return <KabinetHome />
   if (path === '/tg') return <TgLogin />
   if (path === '/connect') return <ClaudeConnect />

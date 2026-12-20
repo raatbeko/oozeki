@@ -61,7 +61,7 @@ function commit() {
 }
 
 export function navigate(to: string, dir?: NavDir) {
-  if (to === location.pathname + location.hash) return
+  if (to === location.pathname + location.search + location.hash) return
   const from = location.pathname
   history.pushState({ oz: 1 }, '', to) // сайттын ичиндеги өтүү — «Артка» ушуну колдонот
   const toPath = location.pathname

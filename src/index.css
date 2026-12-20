@@ -650,6 +650,50 @@ html[data-nav-dir='back']::view-transition-new(page) {
   }
 }
 
+/* ───────────── Курстардын витринасы: чуркама саптар ─────────────
+   Эки бирдей тасма катар жылат, ошондуктан айлануу тигишсиз. Багытты animation-direction берет.
+   Чычкан үстүндө турганда же клавиатура менен киргенде сап токтойт — баскыч качпасын. */
+.oz-ticker {
+  display: flex;
+  overflow: hidden;
+  mask-image: linear-gradient(90deg, transparent, #000 5%, #000 95%, transparent);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 5%, #000 95%, transparent);
+}
+.oz-ticker-track {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  padding-right: 8px;
+  will-change: transform;
+  animation: oz-ticker 64s linear infinite;
+}
+@keyframes oz-ticker {
+  to { transform: translateX(-100%); }
+}
+@media (hover: hover) {
+  .oz-ticker:hover .oz-ticker-track {
+    animation-play-state: paused;
+  }
+}
+.oz-ticker:has(:focus-visible) .oz-ticker-track {
+  animation-play-state: paused;
+}
+/* «Азыраак кыймыл»: сап токтойт, аны бармак же чычкан менен жылдырса болот */
+@media (prefers-reduced-motion: reduce) {
+  .oz-ticker {
+    overflow-x: auto;
+    scrollbar-width: none;
+    mask-image: none;
+    -webkit-mask-image: none;
+  }
+  .oz-ticker-track {
+    animation: none !important;
+  }
+  .oz-ticker-track[aria-hidden='true'] {
+    display: none;
+  }
+}
+
 /* ════════════════════════════════════════════════════════════
    Минималдуу редизайн (30.11.2026, Figma «oozeki redesign»)
    Көлөкө, данчык жана жарык жок; оюу өчүк; бир гана акцент.
