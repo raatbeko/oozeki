@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto'
 import { adminClient, badOrigin, getUser, isAdmin, json } from './_supa.js'
 import { tg, tgKick, tgSecret, tgToken } from './_tg.js'
+import { groupLink } from './_bot.js'
 
 type DB = ReturnType<typeof adminClient>
 
@@ -548,6 +549,58 @@ export async function POST(request: Request): Promise<Response> {
         if (!r.ok) console.error('tg group notify failed', r.description)
       }
       return json(200, { ok: true, sent, total: all.length, group })
+    }
+
+    case 'buyers.broadcast': {
+      // Курсту САТЫП АЛГАНДАРГА (төлөмү бар) бот аркылуу сүрөт + жазуу. mode 'self' — адегенде админдин өзүнө сыноо.
+      // Топто жок болсо — жеке чакыруу баскычы кошулат. Бөлүк-бөлүк: offset/limit (Telegram лимити жана функциянын убактысы үчүн).
+      if (!tgToken()) return json(503, { error: 'no_bot' })
+      const caption = str(body.caption, 1000)
+      const photo = str(body.photo, 300)
+      const btnText = str(body.button_text, 60)
+      const btnUrl = str(body.button_url, 300)
+      const joinText = str(body.join_text, 300)
+      if (!caption || !/^https:\/\/oozeki\.app\//.test(photo) || !btnText || !/^https:\/\/t\.me\//.test(btnUrl)) return json(400, { error: 'bad_input' })
+      const { data: course } = await db.from('courses').select('id,title_ky,tg_chat_id').not('tg_chat_id', 'is', null).limit(1).maybeSingle()
+      if (!course?.tg_chat_id) return json(404, { error: 'no_course' })
+      let ids: string[]
+      if (body.mode === 'self') ids = [g.uid!]
+      else {
+        const { data: enr } = await db.from('enrollments').select('user_id').eq('course_id', course.id).not('payment_id', 'is', null)
+        ids = [...new Set((enr ?? []).map((e) => e.user_id as string))].sort()
+      }
+      const { data: links } = ids.length ? await db.from('tg_links').select('user_id,telegram_id').in('user_id', ids).order('user_id') : { data: [] as { user_id: string; telegram_id: number }[] }
+      const all = links ?? []
+      const offset = int(body.offset, 0, 10_000)
+      const part = all.slice(offset, offset + int(body.limit ?? 8, 1, 10))
+      let sent = 0, failed = 0, notInGroup = 0
+      const errors: string[] = []
+      for (const [k, l] of part.entries()) {
+        const m = await tg<{ status: string }>('getChatMember', { chat_id: course.tg_chat_id, user_id: l.telegram_id })
+        const member = m.ok && !['left', 'kicked'].includes(m.result?.status ?? 'left')
+        const kb: { text: string; url: string }[][] = []
+        let text = caption
+        if (!member) {
+          notInGroup++
+          const url = await groupLink(l.user_id as string, course.tg_chat_id as number)
+          if (url) {
+            kb.push([{ text: '▶ Топко кирүү', url }])
+            if (joinText) text = `${caption}\n\n${joinText}`
+          }
+        }
+        kb.push([{ text: btnText, url: btnUrl }])
+        let r = await tg<{ message_id: number }>('sendPhoto', { chat_id: l.telegram_id, photo, caption: text, reply_markup: { inline_keyboard: kb } })
+        const wait = (r as { parameters?: { retry_after?: number } }).parameters?.retry_after
+        if (!r.ok && r.error_code === 429 && wait) {
+          await new Promise((res) => setTimeout(res, (wait + 1) * 1000))
+          r = await tg('sendPhoto', { chat_id: l.telegram_id, photo, caption: text, reply_markup: { inline_keyboard: kb } })
+        }
+        if (r.ok) sent++
+        else { failed++; errors.push(String(r.description ?? 'error').slice(0, 80)) }
+        if (k < part.length - 1) await new Promise((res) => setTimeout(res, 1500))
+      }
+      const next = offset + part.length < all.length ? offset + part.length : null
+      return json(200, { ok: true, total: all.length, buyers: ids.length, sent, failed, notInGroup, errors, next })
     }
 
     case 'homework.review': {
