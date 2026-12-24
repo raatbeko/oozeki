@@ -6,9 +6,10 @@ import { tg, type TgUser } from './_tg.js'
 const html = { parse_mode: 'HTML' }
 const cb = (text: string, data: string) => ({ text, callback_data: data })
 
-const HELLO = `Салам! 👋
+const REEL = 'Сиз «БАШТОО» деп жаздыңыз. '
+const hello = (fromReel: boolean) => `Салам! 👋
 
-Сиз «БАШТОО» деп жаздыңыз. Бул гайдды 5 мүнөттө окуп чыгасыз, анан бүгүн эле ЖИге биринчи тапшырмаңызды бересиз.
+${fromReel ? REEL : ''}Бул гайдды 5 мүнөттө окуп чыгасыз, анан бүгүн эле ЖИге биринчи тапшырмаңызды бересиз.
 
 Адегенде алты сөздү түшүнүп алалы. Ушуларды билсеңиз, калганы алда канча жеңил болот.`
 
@@ -49,9 +50,10 @@ const TODAY = `<b>Бүгүн үч кадам жасаңыз</b>
 
 Эртең дагы бир пайдалуу нерсе жөнөтөм.`
 
-/** Гайд ар бир «Старт»та келет; чынжыр биринчисинде гана башталат. */
-export async function sendGuide(chatId: number) {
-  const { error } = await adminClient().rpc('tg_sub_start', { p_tg: chatId, p_source: 'bashtoo' })
+/** Гайд ар бир «Старт»та келет; чынжыр биринчисинде гана башталат. source: 'bashtoo' (рилстен) же 'start' (жөн эле /start). */
+export async function sendGuide(chatId: number, source: 'bashtoo' | 'start' = 'bashtoo') {
+  const HELLO = hello(source === 'bashtoo')
+  const { error } = await adminClient().rpc('tg_sub_start', { p_tg: chatId, p_source: source })
   if (error) console.error('tg sub failed', error.code) // база иштебесе да гайд келсин
   const photo = await tg('sendPhoto', { chat_id: chatId, photo: `${SITE}/bot/bashtoo.jpg`, caption: HELLO })
   if (!photo.ok) {

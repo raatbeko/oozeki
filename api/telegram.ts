@@ -140,8 +140,17 @@ async function onUpdate(u: Update) {
   const uid = await linkedUser(m.from.id)
   if (text === BTN.buy || text === '/buy' || text === '/start buy') await buy(m.chat.id, m.from, uid)
   else if (text === BTN.site) await siteLogin(m.chat.id, uid)
-  else if (uid && (text !== BTN.help || (await paidChannels(uid)).length)) await sendInvites(uid, m.chat.id)
+  else if (uid && (text !== BTN.help || (await paidChannels(uid)).length)) {
+    if (/^\/start\b/.test(text) && !(await paidChannels(uid)).length) return plainStart(m.chat.id)
+    await sendInvites(uid, m.chat.id)
+  } else if (/^\/start\b/.test(text)) await plainStart(m.chat.id)
   else await welcome(m.chat.id)
+}
+
+/** Жөн эле «Старт» (төлөбөгөн адам): меню, анан ошол эле гайд жана 5 билдирүүлүк чынжыр. */
+async function plainStart(chatId: number) {
+  await welcome(chatId)
+  await sendGuide(chatId, 'start')
 }
 
 export async function POST(request: Request): Promise<Response> {

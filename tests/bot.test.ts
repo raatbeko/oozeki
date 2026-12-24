@@ -132,8 +132,9 @@ const lastJson = () => JSON.stringify(last())
 
 test('/start: баасы жана сатып алуу баскычы', async () => {
   await msg('/start')
-  assert.ok(lastJson().includes(BOT_PRICE ? `${BOT_PRICE} сом` : '1 990 сом'))
-  assert.match(lastJson(), /Курсту сатып алуу/)
+  const menu = JSON.stringify(sent.find((s) => s.method === 'sendMessage')!.body) // андан кийин гайд келет
+  assert.ok(menu.includes(BOT_PRICE ? `${BOT_PRICE} сом` : '1 990 сом'))
+  assert.match(menu, /Курсту сатып алуу/)
   assert.equal(users.length, 0)
 })
 
@@ -288,10 +289,32 @@ test('гайддын сүрөтү кетпесе — текст баары би�
   assert.equal(sent.filter((s) => s.method === 'sendMessage').length, 3)
 })
 
-test('башка /start мурункудай: гайд да, жазылуу да жок', async () => {
-  await msg('/start ig')
-  assert.match(lastJson(), /Курсту сатып алуу/)
+test('жөн эле /start: меню, анан гайд («БАШТОО» сөзүсүз) жана чынжыр', async () => {
+  for (const cmd of ['/start', '/start ig']) {
+    sent = []
+    rpcs = []
+    await msg(cmd)
+    const out = sent.filter((s) => /^send/.test(s.method))
+    assert.deepEqual(out.map((s) => s.method), ['sendMessage', 'sendPhoto', 'sendMessage', 'sendMessage'])
+    assert.match(JSON.stringify(out[0].body), /Курсту сатып алуу/)
+    assert.doesNotMatch(String(out[1].body.caption), /БАШТОО/)
+    assert.match(String(out[1].body.caption), /^Салам! 👋\n\nБул гайдды/)
+    assert.deepEqual(rpcs, [{ name: 'tg_sub_start', body: { p_tg: 7, p_source: 'start' } }])
+  }
+})
+
+test('/start bashtoo: гайдда «БАШТОО» деп жаздыңыз сакталат', async () => {
+  await msg('/start bashtoo')
+  assert.match(String(sent.find((s) => s.method === 'sendPhoto')!.body.caption), /Сиз «БАШТОО» деп жаздыңыз/)
+})
+
+test('төлөгөн адам /start басса — гайд жок, шилтеме келет', async () => {
+  t.tg_links.push({ user_id: U1, telegram_id: 7 })
+  t.enrollments.push({ user_id: U1, course_id: 'cc', level: 1 })
+  await msg('/start')
+  assert.equal(sent.filter((s) => s.method === 'sendPhoto').length, 0)
   assert.equal(rpcs.length, 0)
+  assert.match(lastJson(), /t\.me\/\+inv/)
 })
 
 test('баскычтар: курс, сатып алуу, байкап көрдүм, жазбай кой', async () => {
